@@ -9,13 +9,16 @@ use std::sync::Arc;
 
 use crate::fx::{Delay, DelayDivision, FilterType, Reverb, Svf};
 use crate::sample::Sample;
-use crate::sequencer::{samples_per_tick, Event, Pattern, NUM_PADS, SWING_MAX, SWING_MIN};
+use crate::sequencer::{
+    samples_per_tick, Event, Pattern, Sequence, NUM_PADS, SWING_MAX, SWING_MIN,
+};
 
 /// Polyphonie de la machine d'origine.
 pub const MAX_VOICES: usize = 16;
 
 /// Réglages de mixage d'un pad.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct PadParams {
     /// 0 à 2 (1 = niveau d'origine).
     pub volume: f32,
@@ -45,7 +48,8 @@ impl Default for PadParams {
 }
 
 /// Réglages des effets globaux.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct FxParams {
     pub reverb_size: f32,
     pub reverb_damp: f32,
@@ -70,11 +74,34 @@ impl Default for FxParams {
 }
 
 pub enum Command {
-    SetPadParams { pad: usize, params: PadParams },
+    SetPadParams {
+        pad: usize,
+        params: PadParams,
+    },
     SetFx(FxParams),
-    Trigger { pad: usize, velocity: u8 },
-    SetSample { pad: usize, sample: Arc<Sample> },
+    Trigger {
+        pad: usize,
+        velocity: u8,
+    },
+    SetSample {
+        pad: usize,
+        sample: Arc<Sample>,
+    },
     SetPattern(Box<Pattern>),
+    /// Séquences à enchaîner (mode Song) ; une seule = boucle simple.
+    SetArrangement(Box<Vec<Sequence>>),
+    /// Note Repeat : vélocité > 0 = le pad se répète, 0 = arrêt.
+    NoteRepeat {
+        pad: usize,
+        velocity: u8,
+    },
+    /// Intervalle du Note Repeat en ticks (ex. 24 = double-croche).
+    SetRepeatRate(u32),
+    /// Ne pas rejouer la note (pad, tick) au prochain passage : elle vient d'être jouée en direct.
+    SkipOnce {
+        pad: usize,
+        tick: u32,
+    },
     SetTempo(f32),
     SetSwing(f32),
     Play,
@@ -93,6 +120,15 @@ impl Controller {
     }
 }
 
+/// Un coup joué par le Note Repeat, signalé à l'interface pour l'enregistrement.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RepeatHit {
+    pub pad: usize,
+    pub velocity: u8,
+    pub tick: u32,
+    pub section: u32,
+}
+
 struct Voice {
     pad: usize,
     sample: Arc<Sample>,
@@ -107,9 +143,18 @@ pub struct Engine {
     pads: [Option<Arc<Sample>>; NUM_PADS],
     voices: Vec<Voice>,
     voice_counter: u64,
-    pattern: Pattern,
-    events: Vec<Event>,
+    sections: Vec<Sequence>,
+    section_events: Vec<Vec<Event>>,
+    section: usize,
     next_event: usize,
+    section_pos: Arc<AtomicU32>,
+    repeat_pads: [u8; NUM_PADS],
+    repeat_rate: u32,
+    /// Note tout juste enregistrée (pad, tick) déjà entendue en direct : à ne pas rejouer dans ce tour.
+    skip_once: [Option<u32>; NUM_PADS],
+    free_tick: u32,
+    midi_tx: Option<rtrb::Producer<(usize, u8)>>,
+    rec_tx: Option<rtrb::Producer<RepeatHit>>,
     bpm: f32,
     swing: f32,
     playing: bool,
@@ -133,9 +178,17 @@ impl Engine {
             pads: Default::default(),
             voices: Vec::with_capacity(MAX_VOICES),
             voice_counter: 0,
-            pattern: Pattern::empty(1),
-            events: Vec::new(),
+            sections: vec![Sequence::empty(1)],
+            section_events: vec![Vec::new()],
+            section: 0,
             next_event: 0,
+            section_pos: Arc::new(AtomicU32::new(0)),
+            repeat_pads: [0; NUM_PADS],
+            repeat_rate: 24,
+            skip_once: [None; NUM_PADS],
+            free_tick: 0,
+            midi_tx: None,
+            rec_tx: None,
             bpm: 90.0,
             swing: 50.0,
             playing: false,
@@ -165,6 +218,25 @@ impl Engine {
         self.position.clone()
     }
 
+    /// Index de la séquence en cours dans l'enchaînement (mode Song).
+    pub fn section_handle(&self) -> Arc<AtomicU32> {
+        self.section_pos.clone()
+    }
+
+    /// File des coups joués (pad, vélocité), pour la sortie MIDI.
+    pub fn midi_output(&mut self) -> rtrb::Consumer<(usize, u8)> {
+        let (tx, rx) = rtrb::RingBuffer::new(1024);
+        self.midi_tx = Some(tx);
+        rx
+    }
+
+    /// File des coups du Note Repeat, pour les enregistrer dans la séquence.
+    pub fn repeat_output(&mut self) -> rtrb::Consumer<RepeatHit> {
+        let (tx, rx) = rtrb::RingBuffer::new(1024);
+        self.rec_tx = Some(tx);
+        rx
+    }
+
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
     }
@@ -176,11 +248,30 @@ impl Engine {
     }
 
     pub fn set_pattern(&mut self, pattern: Pattern) {
-        self.pattern = pattern;
-        if self.tick >= self.pattern.length_ticks() {
+        self.set_arrangement(vec![pattern]);
+    }
+
+    /// Joue ces séquences l'une après l'autre, en boucle.
+    pub fn set_arrangement(&mut self, mut sections: Vec<Sequence>) {
+        if sections.is_empty() {
+            sections.push(Sequence::empty(1));
+        }
+        self.sections = sections;
+        if self.section >= self.sections.len() {
+            self.section = 0;
             self.tick = 0;
+            self.tick_pending = true;
+        }
+        if self.tick >= self.sections[self.section].length_ticks() {
+            self.tick = 0;
+            self.tick_pending = true;
         }
         self.rebuild_events();
+    }
+
+    /// Durée totale de l'enchaînement en ticks.
+    pub fn arrangement_ticks(&self) -> u64 {
+        self.sections.iter().map(|s| s.length_ticks() as u64).sum()
     }
 
     pub fn set_pad_params(&mut self, pad: usize, params: PadParams) {
@@ -209,16 +300,22 @@ impl Engine {
     }
 
     pub fn play(&mut self) {
+        if !self.playing {
+            self.tick_frac = 0.0;
+            self.tick_pending = true;
+        }
         self.playing = true;
     }
 
     pub fn stop(&mut self) {
         self.playing = false;
+        self.section = 0;
         self.voices.retain(|v| !v.sample.looping);
         self.tick = 0;
         self.tick_frac = 0.0;
         self.tick_pending = true;
         self.next_event = 0;
+        self.skip_once = [None; NUM_PADS];
     }
 
     pub fn is_playing(&self) -> bool {
@@ -227,6 +324,11 @@ impl Engine {
 
     /// Déclenche un pad (vélocité 1..=127).
     pub fn trigger(&mut self, pad: usize, velocity: u8) {
+        if pad < NUM_PADS {
+            if let Some(tx) = self.midi_tx.as_mut() {
+                let _ = tx.push((pad, velocity));
+            }
+        }
         let Some(sample) = self.pads.get(pad).and_then(|s| s.clone()) else {
             return;
         };
@@ -251,11 +353,12 @@ impl Engine {
     }
 
     fn rebuild_events(&mut self) {
-        self.events = self.pattern.events(self.swing);
+        self.section_events = self.sections.iter().map(|s| s.events(self.swing)).collect();
+        let ev = &self.section_events[self.section];
         self.next_event = if self.tick_pending {
-            self.events.partition_point(|e| e.tick < self.tick)
+            ev.partition_point(|e| e.tick < self.tick)
         } else {
-            self.events.partition_point(|e| e.tick <= self.tick)
+            ev.partition_point(|e| e.tick <= self.tick)
         };
     }
 
@@ -269,6 +372,18 @@ impl Engine {
                     Command::SetPadParams { pad, params } => self.set_pad_params(pad, params),
                     Command::SetFx(fx) => self.set_fx(fx),
                     Command::SetPattern(p) => self.set_pattern(*p),
+                    Command::SetArrangement(a) => self.set_arrangement(*a),
+                    Command::NoteRepeat { pad, velocity } => {
+                        if pad < NUM_PADS {
+                            self.repeat_pads[pad] = velocity;
+                        }
+                    }
+                    Command::SetRepeatRate(r) => self.repeat_rate = r.max(1),
+                    Command::SkipOnce { pad, tick } => {
+                        if pad < NUM_PADS {
+                            self.skip_once[pad] = Some(tick);
+                        }
+                    }
                     Command::SetTempo(b) => self.set_tempo(b),
                     Command::SetSwing(s) => self.set_swing(s),
                     Command::Play => self.play(),
@@ -284,29 +399,59 @@ impl Engine {
         self.drain_commands();
         let channels = channels.max(1);
         let spt = samples_per_tick(self.sample_rate, self.bpm);
-        let loop_len = self.pattern.length_ticks().max(1);
         let delay_samples = (self.fx.delay_division.beats() as f64 * 60.0 / self.bpm as f64
             * self.sample_rate as f64) as usize;
         for frame in out.chunks_mut(channels) {
-            if self.playing {
-                if self.tick_pending {
-                    while let Some(&e) = self.events.get(self.next_event) {
+            if self.tick_pending {
+                self.tick_pending = false;
+                if self.playing {
+                    while let Some(&e) = self.section_events[self.section].get(self.next_event) {
                         if e.tick != self.tick {
                             break;
                         }
-                        self.trigger(e.pad, e.velocity);
+                        if self.skip_once[e.pad] == Some(e.tick) {
+                            self.skip_once[e.pad] = None;
+                        } else {
+                            self.trigger(e.pad, e.velocity);
+                        }
                         self.next_event += 1;
                     }
-                    self.tick_pending = false;
                 }
-                self.tick_frac += 1.0;
-                if self.tick_frac >= spt {
-                    self.tick_frac -= spt;
-                    self.tick = (self.tick + 1) % loop_len;
-                    if self.tick == 0 {
+                let clock = if self.playing {
+                    self.tick
+                } else {
+                    self.free_tick
+                };
+                if clock % self.repeat_rate == 0 {
+                    for pad in 0..NUM_PADS {
+                        let v = self.repeat_pads[pad];
+                        if v > 0 {
+                            self.trigger(pad, v);
+                            if let Some(tx) = self.rec_tx.as_mut() {
+                                let hit = RepeatHit {
+                                    pad,
+                                    velocity: v,
+                                    tick: self.tick,
+                                    section: self.section as u32,
+                                };
+                                let _ = tx.push(hit);
+                            }
+                        }
+                    }
+                }
+            }
+            self.tick_frac += 1.0;
+            if self.tick_frac >= spt {
+                self.tick_frac -= spt;
+                self.tick_pending = true;
+                self.free_tick = self.free_tick.wrapping_add(1);
+                if self.playing {
+                    self.tick += 1;
+                    if self.tick >= self.sections[self.section].length_ticks() {
+                        self.tick = 0;
+                        self.section = (self.section + 1) % self.sections.len();
                         self.next_event = 0;
                     }
-                    self.tick_pending = true;
                 }
             }
             let mut bus = [0.0f32; NUM_PADS];
@@ -365,11 +510,13 @@ impl Engine {
         }
         let pos = if self.playing { self.tick } else { u32::MAX };
         self.position.store(pos, Ordering::Relaxed);
+        self.section_pos
+            .store(self.section as u32, Ordering::Relaxed);
     }
 
     /// Rend `loops` tours de la boucle en stéréo entrelacé, hors temps réel (export WAV, tests).
     pub fn render_loops(&mut self, loops: u32, tail_seconds: f32) -> Vec<f32> {
-        let ticks = self.pattern.length_ticks() as f64 * loops as f64;
+        let ticks = self.arrangement_ticks() as f64 * loops as f64;
         let frames = (ticks * samples_per_tick(self.sample_rate, self.bpm)).round() as usize
             + (tail_seconds * self.sample_rate as f32) as usize;
         let mut out = vec![0.0f32; frames * 2];
@@ -489,6 +636,104 @@ mod tests {
         assert!(soft_clip(3.0) <= 1.0 && soft_clip(3.0) > 0.99);
         assert!(soft_clip(-3.0) >= -1.0);
         assert!(soft_clip(0.9) < 0.9);
+    }
+
+    #[test]
+    fn song_mode_chains_sequences() {
+        let mut e = Engine::new(9600);
+        e.master_gain = 1.0;
+        e.set_sample(0, click());
+        e.set_sample(1, click());
+        e.set_tempo(120.0);
+        let a = Sequence::parse("1 x").unwrap(); // 1 mesure, coup au début
+        let b = Sequence::parse("2 ....x").unwrap(); // 1 mesure, coup au 2e temps
+        e.set_arrangement(vec![a.clone(), a, b]);
+        let out = e.render_loops(1, 0.0);
+        let bar = 4 * 96 * 50;
+        assert_eq!(onsets(&out), vec![0, bar, 2 * bar + 96 * 50]);
+    }
+
+    #[test]
+    fn unquantized_note_plays_on_its_tick() {
+        let mut e = Engine::new(9600);
+        e.master_gain = 1.0;
+        e.set_sample(0, click());
+        e.set_tempo(120.0);
+        let mut s = Sequence::empty(1);
+        s.add(crate::sequencer::Note {
+            tick: 7,
+            pad: 0,
+            velocity: 127,
+        });
+        e.set_pattern(s);
+        assert_eq!(onsets(&e.render_loops(1, 0.0)), vec![7 * 50]);
+    }
+
+    #[test]
+    fn skip_once_drops_only_the_next_pass() {
+        let mut e = Engine::new(9600);
+        e.master_gain = 1.0;
+        e.set_sample(0, click());
+        e.set_tempo(120.0);
+        let mut s = Sequence::empty(1);
+        s.add(crate::sequencer::Note {
+            tick: 96,
+            pad: 0,
+            velocity: 127,
+        });
+        e.set_pattern(s);
+        let mut c = e.controller();
+        c.send(Command::SkipOnce { pad: 0, tick: 96 });
+        c.send(Command::Play);
+        let len = 384 * 50;
+        let mut out = vec![0.0f32; 2 * len * 2];
+        e.process(&mut out, 2);
+        assert_eq!(onsets(&out), vec![len + 96 * 50]);
+    }
+
+    #[test]
+    fn note_repeat_follows_the_clock() {
+        let mut e = Engine::new(9600);
+        e.master_gain = 1.0;
+        e.set_sample(0, click());
+        e.set_tempo(120.0);
+        let mut c = e.controller();
+        let mut hits = e.repeat_output();
+        c.send(Command::SetRepeatRate(24));
+        c.send(Command::NoteRepeat {
+            pad: 0,
+            velocity: 127,
+        });
+        c.send(Command::Play);
+        let mut out = vec![0.0f32; 2 * 96 * 50 * 2];
+        e.process(&mut out, 2);
+        // Une noire à 2 temps = 2 × 4 doubles-croches.
+        assert_eq!(
+            onsets(&out),
+            (0..8).map(|i| i * 24 * 50).collect::<Vec<_>>()
+        );
+        let mut n = 0;
+        while let Ok(h) = hits.pop() {
+            assert_eq!(h.tick, n * 24);
+            n += 1;
+        }
+        assert_eq!(n, 8);
+        c.send(Command::NoteRepeat {
+            pad: 0,
+            velocity: 0,
+        });
+        let mut out = vec![0.0f32; 96 * 50 * 2];
+        e.process(&mut out, 2);
+        assert!(onsets(&out).is_empty());
+    }
+
+    #[test]
+    fn midi_output_reports_every_hit() {
+        let mut e = Engine::new(9600);
+        e.set_sample(3, click());
+        let mut midi = e.midi_output();
+        e.trigger(3, 99);
+        assert_eq!(midi.pop().ok(), Some((3, 99)));
     }
 
     #[test]

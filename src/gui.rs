@@ -6,9 +6,13 @@
 //! - Pads au clavier (positions physiques, 4 × 4 comme sur la machine) :
 //!   rangée du bas = pads 1–4, puis 5–8, 9–12, et la rangée des chiffres = 13–16.
 //! - Contrôleur MIDI : notes 36 à 51.
-//! - « ● Rec » pendant la lecture : chaque pad joué s'inscrit dans la grille, calé sur la double-croche la plus proche.
+//! - Molette sur une note : vélocité.
+//! - « ● Rec » pendant la lecture : chaque pad joué s'inscrit dans la séquence qui joue,
+//!   quantifié selon la grille choisie (ou au tick près).
+//! - 99 séquences de 1 à 64 mesures, mode Song, Note Repeat, sortie MIDI, projet .mpcproj.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
@@ -19,14 +23,18 @@ use eframe::egui::{self, Color32, CornerRadius, Sense, Stroke, Vec2};
 
 use crate::audio::{self, AudioOutput};
 use crate::dsp::ColourParams;
-use crate::engine::{Command, Controller, Engine, FxParams, PadParams};
+use crate::engine::{Command, Controller, Engine, FxParams, PadParams, RepeatHit};
 use crate::formats::{self, ExportFormat};
 use crate::fx::{DelayDivision, FilterType};
-use crate::midi::{self, MidiInputs};
+use crate::midi::{self, MidiInputs, MidiOut};
 use crate::recorder::{self, Recording};
 use crate::sample::{self, Sample};
-use crate::sequencer::{Pattern, NUM_PADS, STEPS_PER_BAR, TICKS_PER_STEP};
+use crate::sequencer::{
+    song_order, Note, Pattern, Quantize, Sequence, SongStep, MAX_BARS, MAX_SEQUENCES, NUM_PADS,
+    PPQN, TICKS_PER_STEP,
+};
 use crate::synth;
+use serde::{Deserialize, Serialize};
 
 /// Touches physiques des pads 1 à 16 (rangée du bas d'abord), nommées d'après un clavier QWERTY.
 const PAD_KEYS: [egui::Key; NUM_PADS] = {
@@ -53,6 +61,8 @@ struct Pad {
     params: PadParams,
     /// Résumé de la forme d'onde (min, max) en 1024 colonnes, pour l'affichage.
     peaks: Vec<(f32, f32)>,
+    /// Fichier d'origine, pour la sauvegarde du projet.
+    path: Option<PathBuf>,
 }
 
 const PEAK_COLUMNS: usize = 1024;
@@ -76,6 +86,34 @@ enum Tab {
     Mix,
     Effects,
     Record,
+    Song,
+    Midi,
+}
+
+/// Fichier projet (.mpcproj, JSON) : séquences, song, tempo, réglages et emplacement des sons.
+#[derive(Serialize, Deserialize)]
+struct ProjectFile {
+    version: u32,
+    bpm: f32,
+    swing: f32,
+    colour_on: bool,
+    sequences: Vec<Sequence>,
+    current: usize,
+    song: Vec<SongStep>,
+    song_mode: bool,
+    fx: FxParams,
+    pads: Vec<PadFile>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct PadFile {
+    name: String,
+    /// Chemin du son, relatif au dossier du projet si possible.
+    file: Option<String>,
+    start: usize,
+    end: usize,
+    looping: bool,
+    params: PadParams,
 }
 
 pub struct App {
@@ -84,7 +122,6 @@ pub struct App {
     _audio: AudioOutput,
     sample_rate: u32,
     pads: Vec<Pad>,
-    pattern: Pattern,
     bpm: f32,
     swing: f32,
     playing: bool,
@@ -104,6 +141,27 @@ pub struct App {
     rec_input: usize,
     rec_threshold: f32,
     rec: Option<Recording>,
+    sequences: Vec<Sequence>,
+    current: usize,
+    song: Vec<SongStep>,
+    song_mode: bool,
+    /// Ordre des séquences actuellement envoyé au moteur.
+    order: Vec<usize>,
+    section_pos: Arc<AtomicU32>,
+    quantize: Quantize,
+    default_velocity: u8,
+    note_repeat: bool,
+    repeat_rate: Quantize,
+    repeat_flag: Arc<AtomicBool>,
+    repeat_rx: rtrb::Consumer<RepeatHit>,
+    held: [bool; NUM_PADS],
+    mouse_repeat: Option<usize>,
+    wheel_acc: f32,
+    /// Décalage horizontal à appliquer à la grille (suivi de la tête de lecture).
+    grid_scroll: Option<f32>,
+    midi_out: MidiOut,
+    midi_out_names: Vec<String>,
+    project_path: Option<PathBuf>,
 }
 
 /// Cherche un dossier d'exemples : à côté du dossier courant (développement) ou dans
@@ -144,16 +202,21 @@ impl App {
             .map(|_| engine.controller())
             .collect();
         let position = engine.position_handle();
+        let section_pos = engine.section_handle();
+        let repeat_rx = engine.repeat_output();
+        let midi_out = MidiOut::start(engine.midi_output());
         let _audio = audio::start(engine)?;
         let (midi_tx, midi_rx) = mpsc::channel();
-        let midi = midi::connect_all(midi_ctrls, midi_tx, move || ctx.request_repaint());
+        let repeat_flag = Arc::new(AtomicBool::new(false));
+        let midi = midi::connect_all(midi_ctrls, midi_tx, repeat_flag.clone(), move || {
+            ctx.request_repaint()
+        });
         let mut app = Self {
             ctrl,
             position,
             _audio,
             sample_rate,
             pads: (0..NUM_PADS).map(|_| Pad::default()).collect(),
-            pattern: Pattern::empty(1),
             bpm: 92.0,
             swing: 58.0,
             playing: false,
@@ -173,6 +236,28 @@ impl App {
             rec_input: 0,
             rec_threshold: 0.05,
             rec: None,
+            sequences: vec![Sequence::empty(1)],
+            current: 0,
+            song: vec![SongStep {
+                sequence: 0,
+                repeats: 1,
+            }],
+            song_mode: false,
+            order: vec![0],
+            section_pos,
+            quantize: Quantize::Sixteenth,
+            default_velocity: 100,
+            note_repeat: false,
+            repeat_rate: Quantize::Sixteenth,
+            repeat_flag,
+            repeat_rx,
+            held: [false; NUM_PADS],
+            mouse_repeat: None,
+            wheel_acc: 0.0,
+            grid_scroll: None,
+            midi_out,
+            midi_out_names: midi::output_names(),
+            project_path: None,
         };
         match kit.or_else(|| find_resource("kit-acoustique")) {
             Some(dir) => app.load_kit(&dir),
@@ -183,10 +268,12 @@ impl App {
                 app.status = "Batterie synthétique chargée".into();
             }
         }
-        app.pattern = find_resource("acoustique.txt")
+        let mut first = find_resource("acoustique.txt")
             .and_then(|p| std::fs::read_to_string(p).ok())
             .and_then(|t| Pattern::parse(&t).ok())
             .unwrap_or_else(Pattern::demo);
+        first.name = "Séquence 1".into();
+        app.sequences = vec![first];
         if !app.midi.names.is_empty() {
             app.status = format!("{} · MIDI : {}", app.status, app.midi.names.join(", "));
         }
@@ -210,6 +297,7 @@ impl App {
         let p = &mut self.pads[pad];
         p.name = name;
         p.source = Some(Arc::new((mono, sr)));
+        p.path = None;
         p.start = 0;
         p.end = full.data.len();
         p.looping = false;
@@ -259,9 +347,11 @@ impl App {
         for i in 0..n {
             let target = pad + i;
             let peaks = self.pads[pad].peaks.clone();
+            let src_path = self.pads[pad].path.clone();
             let t = &mut self.pads[target];
             t.name = format!("{base} {}", i + 1);
             t.source = Some(source.clone());
+            t.path = src_path;
             t.full = Some(full.clone());
             t.peaks = peaks;
             t.start = bounds[i];
@@ -285,6 +375,7 @@ impl App {
                     .map(|s| s.to_string_lossy().into_owned())
                     .unwrap_or_default();
                 self.set_source(pad, name, mono, sr);
+                self.pads[pad].path = Some(path.to_path_buf());
                 self.status = format!("Pad {} : {}", pad + 1, path.display());
             }
             Err(e) => self.status = format!("Erreur : {e:#}"),
@@ -347,15 +438,37 @@ impl App {
         }
     }
 
-    fn push_pattern(&mut self) {
-        self.ctrl
-            .send(Command::SetPattern(Box::new(self.pattern.clone())));
+    /// La séquence en cours d'édition.
+    fn seq(&self) -> &Sequence {
+        &self.sequences[self.current]
+    }
+
+    fn seq_mut(&mut self) -> &mut Sequence {
+        &mut self.sequences[self.current]
+    }
+
+    /// Envoie au moteur l'enchaînement à jouer : la séquence courante en boucle, ou la liste du mode Song.
+    fn push_arrangement(&mut self) {
+        let mut order = if self.song_mode {
+            song_order(&self.song, self.sequences.len())
+        } else {
+            Vec::new()
+        };
+        if order.is_empty() {
+            order.push(self.current);
+        }
+        let sections: Vec<Sequence> = order.iter().map(|&i| self.sequences[i].clone()).collect();
+        self.order = order;
+        self.ctrl.send(Command::SetArrangement(Box::new(sections)));
     }
 
     fn push_all(&mut self) {
         self.ctrl.send(Command::SetTempo(self.bpm));
         self.ctrl.send(Command::SetSwing(self.swing));
-        self.push_pattern();
+        self.ctrl.send(Command::SetFx(self.fx));
+        self.ctrl
+            .send(Command::SetRepeatRate(self.repeat_rate.ticks()));
+        self.push_arrangement();
     }
 
     fn toggle_play(&mut self) {
@@ -367,21 +480,54 @@ impl App {
         });
     }
 
-    /// Un pad vient d'être joué (souris, clavier ou MIDI) : allume-le et, en enregistrement, l'inscrit dans la grille.
+    /// Index (dans `sequences`) de la séquence que le moteur joue en ce moment.
+    fn playing_sequence(&self) -> Option<usize> {
+        let section = self.section_pos.load(Ordering::Relaxed) as usize;
+        self.order.get(section).copied()
+    }
+
+    /// Un pad vient d'être joué (souris, clavier ou MIDI) : allume-le et, en enregistrement,
+    /// l'inscrit dans la séquence qui joue.
     fn pad_hit(&mut self, pad: usize, velocity: u8, already_sent: bool) {
         if !already_sent {
             self.ctrl.send(Command::Trigger { pad, velocity });
         }
         self.flash[pad] = Some(Instant::now());
         self.visible_rows = self.visible_rows.max(pad + 1);
-        let pos = self.position.load(Ordering::Relaxed);
-        if self.recording && self.playing && pos != u32::MAX {
-            let steps = self.pattern.steps() as u32;
-            let step = ((pos + TICKS_PER_STEP / 2) / TICKS_PER_STEP) % steps;
-            self.pattern
-                .set(pad, step as usize, if velocity >= 120 { 127 } else { 100 });
-            self.push_pattern();
+        if self.recording && self.playing {
+            let section = self.section_pos.load(Ordering::Relaxed);
+            let pos = self.position.load(Ordering::Relaxed);
+            self.record_note(pad, velocity, section, pos, true);
         }
+    }
+
+    /// Inscrit une note jouée à `pos` (tick dans la section `section`), quantifiée selon le réglage.
+    /// `live` : le coup a déjà été entendu, il ne faut pas le rejouer s'il est calé juste après.
+    fn record_note(&mut self, pad: usize, velocity: u8, section: u32, pos: u32, live: bool) {
+        if pos == u32::MAX {
+            return;
+        }
+        let Some(&idx) = self.order.get(section as usize) else {
+            return;
+        };
+        let single = self.order.len() == 1;
+        let seq = &mut self.sequences[idx];
+        let len = seq.length_ticks();
+        let pos = pos % len.max(1);
+        let tick = match self.quantize {
+            Quantize::Off => pos,
+            q => q.apply(pos, len),
+        };
+        seq.add(Note {
+            tick,
+            pad,
+            velocity,
+        });
+        let ahead = tick > pos || (tick < pos && single && pos - tick > len / 2);
+        if live && ahead {
+            self.ctrl.send(Command::SkipOnce { pad, tick });
+        }
+        self.push_arrangement();
     }
 
     fn export(&mut self, path: &Path) {
@@ -395,13 +541,222 @@ impl App {
         engine.set_fx(self.fx);
         engine.set_tempo(self.bpm);
         engine.set_swing(self.swing);
-        engine.set_pattern(self.pattern.clone());
-        let audio = engine.render_loops(4, 1.0);
+        let song = self.song_mode && self.order.len() > 1;
+        engine.set_arrangement(
+            self.order
+                .iter()
+                .map(|&i| self.sequences[i].clone())
+                .collect(),
+        );
+        let loops = if song { 1 } else { 4 };
+        let audio = engine.render_loops(loops, 1.5);
         self.status = match formats::write_file(path, &audio, 2, self.sample_rate) {
+            Ok(()) if song => format!("Exporté : {} (morceau entier)", path.display()),
             Ok(()) => format!("Exporté : {} (4 tours)", path.display()),
             Err(e) => format!("Erreur : {e:#}"),
         };
     }
+
+    // ---------- Projet ----------
+
+    fn save_project(&mut self, path: &Path) {
+        self.status = match self.write_project(path) {
+            Ok(n) => {
+                self.project_path = Some(path.to_path_buf());
+                if n > 0 {
+                    format!("Projet enregistré : {} ({n} sons copiés)", path.display())
+                } else {
+                    format!("Projet enregistré : {}", path.display())
+                }
+            }
+            Err(e) => format!("Erreur : {e:#}"),
+        };
+    }
+
+    /// Écrit le projet ; les sons sans fichier (enregistrés, synthétiques) sont copiés en WAV
+    /// dans `<projet>_sons/`. Renvoie le nombre de sons copiés.
+    fn write_project(&self, path: &Path) -> Result<usize> {
+        let dir = path.parent().unwrap_or(Path::new("."));
+        let stem = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "projet".into());
+        let sounds_dir = dir.join(format!("{stem}_sons"));
+        let mut written: Vec<(*const (Vec<f32>, u32), String)> = Vec::new();
+        let mut pads = Vec::new();
+        for (i, p) in self.pads.iter().enumerate() {
+            let mut file = None;
+            if let Some(src) = &p.source {
+                file = match &p.path {
+                    Some(f) if f.exists() => Some(relative_to(f, dir)),
+                    _ => {
+                        let key = Arc::as_ptr(src);
+                        match written.iter().find(|(k, _)| *k == key) {
+                            Some((_, f)) => Some(f.clone()),
+                            None => {
+                                std::fs::create_dir_all(&sounds_dir)?;
+                                let f = sounds_dir.join(format!(
+                                    "pad{:02}-{}.wav",
+                                    i + 1,
+                                    safe_name(&p.name)
+                                ));
+                                sample::write_wav_mono(&f, &src.0, src.1)?;
+                                let rel = relative_to(&f, dir);
+                                written.push((key, rel.clone()));
+                                Some(rel)
+                            }
+                        }
+                    }
+                };
+            }
+            pads.push(PadFile {
+                name: p.name.clone(),
+                file,
+                start: p.start,
+                end: p.end,
+                looping: p.looping,
+                params: p.params,
+            });
+        }
+        let project = ProjectFile {
+            version: 1,
+            bpm: self.bpm,
+            swing: self.swing,
+            colour_on: self.colour_on,
+            sequences: self.sequences.clone(),
+            current: self.current,
+            song: self.song.clone(),
+            song_mode: self.song_mode,
+            fx: self.fx,
+            pads,
+        };
+        std::fs::write(path, serde_json::to_string_pretty(&project)?)?;
+        Ok(written.len())
+    }
+
+    fn open_project(&mut self, path: &Path) {
+        let result = std::fs::read_to_string(path)
+            .map_err(anyhow::Error::from)
+            .and_then(|t| Ok(serde_json::from_str::<ProjectFile>(&t)?));
+        let project = match result {
+            Ok(p) => p,
+            Err(e) => {
+                self.status = format!("Erreur : {e:#}");
+                return;
+            }
+        };
+        let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
+        self.colour_on = project.colour_on;
+        let mut missing = Vec::new();
+        let mut loaded: Vec<(PathBuf, usize)> = Vec::new();
+        for i in 0..NUM_PADS {
+            let pf = project.pads.get(i);
+            self.pads[i] = Pad::default();
+            let Some(pf) = pf else {
+                self.ctrl.send(Command::SetSample {
+                    pad: i,
+                    sample: Arc::new(Sample::new("", Vec::new())),
+                });
+                continue;
+            };
+            let mut ok = false;
+            if let Some(f) = &pf.file {
+                let full_path = if Path::new(f).is_absolute() {
+                    PathBuf::from(f)
+                } else {
+                    dir.join(f)
+                };
+                if let Some(&(_, j)) = loaded.iter().find(|(p, _)| *p == full_path) {
+                    // Même fichier qu'un autre pad (tranches) : on partage le son.
+                    let (src, full, peaks) = (
+                        self.pads[j].source.clone(),
+                        self.pads[j].full.clone(),
+                        self.pads[j].peaks.clone(),
+                    );
+                    let p = &mut self.pads[i];
+                    p.source = src;
+                    p.full = full;
+                    p.peaks = peaks;
+                    p.path = Some(full_path);
+                    ok = true;
+                } else {
+                    match sample::read_audio_mono(&full_path) {
+                        Ok((mono, sr)) => {
+                            self.set_source(i, pf.name.clone(), mono, sr);
+                            self.pads[i].path = Some(full_path.clone());
+                            loaded.push((full_path, i));
+                            ok = true;
+                        }
+                        Err(_) => missing.push(f.clone()),
+                    }
+                }
+            }
+            let len = self.pads[i].full.as_ref().map_or(0, |f| f.data.len());
+            let p = &mut self.pads[i];
+            p.name = pf.name.clone();
+            p.params = pf.params;
+            p.looping = pf.looping;
+            p.end = pf.end.min(len);
+            p.start = pf.start.min(p.end.saturating_sub(1));
+            if p.end <= p.start {
+                p.start = 0;
+                p.end = len;
+            }
+            if ok {
+                self.apply_region(i);
+            } else {
+                self.ctrl.send(Command::SetSample {
+                    pad: i,
+                    sample: Arc::new(Sample::new("", Vec::new())),
+                });
+            }
+            self.apply_params(i);
+        }
+        self.bpm = project.bpm.clamp(30.0, 300.0);
+        self.swing = project.swing.clamp(50.0, 75.0);
+        self.fx = project.fx;
+        self.sequences = project.sequences;
+        self.sequences.truncate(MAX_SEQUENCES);
+        if self.sequences.is_empty() {
+            self.sequences.push(Sequence::empty(1));
+        }
+        self.current = project.current.min(self.sequences.len() - 1);
+        self.song = project.song;
+        self.song_mode = project.song_mode;
+        self.visible_rows = self
+            .pads
+            .iter()
+            .rposition(|p| p.full.is_some())
+            .map_or(8, |i| (i + 1).max(8));
+        self.project_path = Some(path.to_path_buf());
+        self.push_all();
+        self.status = if missing.is_empty() {
+            format!("Projet ouvert : {}", path.display())
+        } else {
+            format!("Projet ouvert, sons introuvables : {}", missing.join(", "))
+        };
+    }
+
+    fn save_project_dialog(&mut self, save_as: bool) {
+        let path = match (&self.project_path, save_as) {
+            (Some(p), false) => Some(p.clone()),
+            _ => rfd::FileDialog::new()
+                .add_filter("Projet MPC Sampler", &["mpcproj"])
+                .set_file_name("projet.mpcproj")
+                .save_file()
+                .map(|mut p| {
+                    if p.extension().and_then(|e| e.to_str()) != Some("mpcproj") {
+                        p.set_extension("mpcproj");
+                    }
+                    p
+                }),
+        };
+        if let Some(p) = path {
+            self.save_project(&p);
+        }
+    }
+
+    // ---------- Interface ----------
 
     fn transport_ui(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
@@ -428,10 +783,38 @@ impl App {
             };
             if ui
                 .add_sized([70.0, 28.0], egui::Button::new(rec_text).fill(rec_fill))
-                .on_hover_text("Enregistrer dans la grille les pads joués pendant la lecture")
+                .on_hover_text("Enregistrer les pads joués pendant la lecture (quantifiés selon le réglage « Quantif. »)")
                 .clicked()
             {
                 self.recording = !self.recording;
+            }
+            let nr_fill = if self.note_repeat {
+                Color32::from_rgb(40, 120, 190)
+            } else {
+                ui.visuals().widgets.inactive.weak_bg_fill
+            };
+            if ui
+                .add_sized(
+                    [110.0, 28.0],
+                    egui::Button::new("🔁 Note Repeat").fill(nr_fill),
+                )
+                .on_hover_text("Tant qu'un pad est tenu (touche, souris ou MIDI), il se répète au rythme choisi")
+                .clicked()
+            {
+                self.set_note_repeat(!self.note_repeat);
+            }
+            let mut rate = self.repeat_rate;
+            egui::ComboBox::from_id_salt("repeat-rate")
+                .width(60.0)
+                .selected_text(rate.label())
+                .show_ui(ui, |ui| {
+                    for q in Quantize::ALL.into_iter().filter(|q| *q != Quantize::Off) {
+                        ui.selectable_value(&mut rate, q, q.label());
+                    }
+                });
+            if rate != self.repeat_rate {
+                self.repeat_rate = rate;
+                self.ctrl.send(Command::SetRepeatRate(rate.ticks()));
             }
             ui.separator();
             ui.label("Tempo");
@@ -459,14 +842,12 @@ impl App {
                 self.ctrl.send(Command::SetSwing(self.swing));
             }
             ui.separator();
-            ui.label("Mesures");
-            let mut bars = self.pattern.bars;
-            for b in 1..=4 {
-                ui.selectable_value(&mut bars, b, b.to_string());
-            }
-            if bars != self.pattern.bars {
-                self.pattern.set_bars(bars);
-                self.push_pattern();
+            if ui
+                .checkbox(&mut self.song_mode, "Mode Song")
+                .on_hover_text("Enchaîner les séquences dans l'ordre de l'onglet « Song »")
+                .changed()
+            {
+                self.push_arrangement();
             }
             ui.separator();
             if ui
@@ -477,42 +858,31 @@ impl App {
             }
         });
         ui.horizontal(|ui| {
-            if ui.button("📂 Ouvrir une grille").clicked() {
+            if ui.button("📁 Ouvrir un projet").clicked() {
                 if let Some(p) = rfd::FileDialog::new()
-                    .add_filter("Grille", &["txt"])
+                    .add_filter("Projet MPC Sampler", &["mpcproj"])
                     .pick_file()
                 {
-                    match std::fs::read_to_string(&p)
-                        .map_err(anyhow::Error::from)
-                        .and_then(|t| Pattern::parse(&t))
-                    {
-                        Ok(pat) => {
-                            self.pattern = pat;
-                            self.push_pattern();
-                            self.status = format!("Grille ouverte : {}", p.display());
-                        }
-                        Err(e) => self.status = format!("Erreur : {e:#}"),
-                    }
+                    self.open_project(&p);
                 }
             }
-            if ui.button("💾 Enregistrer la grille").clicked() {
-                if let Some(p) = rfd::FileDialog::new()
-                    .add_filter("Grille", &["txt"])
-                    .set_file_name("boucle.txt")
-                    .save_file()
-                {
-                    self.status = match std::fs::write(&p, self.pattern.to_text()) {
-                        Ok(()) => format!("Grille enregistrée : {}", p.display()),
-                        Err(e) => format!("Erreur : {e}"),
-                    };
-                }
+            if ui
+                .button("💾 Enregistrer le projet")
+                .on_hover_text("Séquences, song, sons, réglages (⌘S)")
+                .clicked()
+            {
+                self.save_project_dialog(false);
             }
+            if ui.button("Enregistrer sous…").clicked() {
+                self.save_project_dialog(true);
+            }
+            ui.separator();
             if ui.button("🗁 Charger un kit (dossier)").clicked() {
                 if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                     self.load_kit(&dir);
                 }
             }
-            ui.menu_button("⬇ Exporter", |ui| {
+            ui.menu_button("⬇ Exporter l'audio", |ui| {
                 for fmt in ExportFormat::ALL {
                     if ui.button(fmt.label()).clicked() {
                         ui.close();
@@ -530,9 +900,156 @@ impl App {
                     }
                 }
             });
-            if ui.button("🗑 Effacer").clicked() {
-                self.pattern = Pattern::empty(self.pattern.bars);
-                self.push_pattern();
+            ui.menu_button("📄 Grille texte", |ui| {
+                if ui.button("Ouvrir dans la séquence courante…").clicked() {
+                    ui.close();
+                    if let Some(p) = rfd::FileDialog::new()
+                        .add_filter("Grille", &["txt"])
+                        .pick_file()
+                    {
+                        match std::fs::read_to_string(&p)
+                            .map_err(anyhow::Error::from)
+                            .and_then(|t| Pattern::parse(&t))
+                        {
+                            Ok(mut pat) => {
+                                pat.name = self.seq().name.clone();
+                                *self.seq_mut() = pat;
+                                self.push_arrangement();
+                                self.status = format!("Grille ouverte : {}", p.display());
+                            }
+                            Err(e) => self.status = format!("Erreur : {e:#}"),
+                        }
+                    }
+                }
+                if ui.button("Enregistrer la séquence courante…").clicked() {
+                    ui.close();
+                    if let Some(p) = rfd::FileDialog::new()
+                        .add_filter("Grille", &["txt"])
+                        .set_file_name("boucle.txt")
+                        .save_file()
+                    {
+                        self.status = match std::fs::write(&p, self.seq().to_text()) {
+                            Ok(()) => format!("Grille enregistrée : {}", p.display()),
+                            Err(e) => format!("Erreur : {e}"),
+                        };
+                    }
+                }
+            });
+        });
+    }
+
+    fn set_note_repeat(&mut self, on: bool) {
+        self.note_repeat = on;
+        self.repeat_flag.store(on, Ordering::Relaxed);
+        if !on {
+            for pad in 0..NUM_PADS {
+                self.ctrl.send(Command::NoteRepeat { pad, velocity: 0 });
+            }
+            self.mouse_repeat = None;
+        }
+    }
+
+    /// Pad pressé (clavier, souris) : coup simple, ou début du Note Repeat.
+    fn pad_down(&mut self, pad: usize) {
+        if self.note_repeat {
+            self.ctrl.send(Command::NoteRepeat {
+                pad,
+                velocity: self.default_velocity,
+            });
+            self.flash[pad] = Some(Instant::now());
+        } else {
+            self.pad_hit(pad, self.default_velocity, false);
+        }
+    }
+
+    fn pad_up(&mut self, pad: usize) {
+        if self.note_repeat {
+            self.ctrl.send(Command::NoteRepeat { pad, velocity: 0 });
+        }
+    }
+
+    /// Barre de la séquence : choix parmi 99, nom, longueur, quantification, vélocité.
+    fn sequence_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label("Séquence");
+            let mut cur = self.current;
+            egui::ComboBox::from_id_salt("sequence")
+                .width(170.0)
+                .selected_text(format!("{:02} · {}", cur + 1, self.seq().name))
+                .show_ui(ui, |ui| {
+                    for (i, s) in self.sequences.iter().enumerate() {
+                        ui.selectable_value(&mut cur, i, format!("{:02} · {}", i + 1, s.name));
+                    }
+                });
+            let full = self.sequences.len() >= MAX_SEQUENCES;
+            if ui
+                .add_enabled(!full, egui::Button::new("＋"))
+                .on_hover_text("Nouvelle séquence vide")
+                .clicked()
+            {
+                let mut s = Sequence::empty(self.seq().bars);
+                s.name = format!("Séquence {}", self.sequences.len() + 1);
+                self.sequences.push(s);
+                cur = self.sequences.len() - 1;
+            }
+            if ui
+                .add_enabled(!full, egui::Button::new("⧉"))
+                .on_hover_text("Copier cette séquence dans une nouvelle")
+                .clicked()
+            {
+                let mut s = self.seq().clone();
+                s.name = format!("{} (copie)", s.name);
+                self.sequences.push(s);
+                cur = self.sequences.len() - 1;
+            }
+            if cur != self.current {
+                self.current = cur;
+                self.push_arrangement();
+            }
+            let mut name = self.seq().name.clone();
+            if ui
+                .add(egui::TextEdit::singleline(&mut name).desired_width(110.0))
+                .changed()
+            {
+                self.seq_mut().name = name;
+            }
+            ui.separator();
+            ui.label("Mesures");
+            let mut bars = self.seq().bars;
+            ui.add(egui::DragValue::new(&mut bars).range(1..=MAX_BARS));
+            if bars != self.seq().bars {
+                self.seq_mut().set_bars(bars);
+                self.push_arrangement();
+            }
+            ui.separator();
+            ui.label("Quantif.");
+            egui::ComboBox::from_id_salt("quantize")
+                .width(70.0)
+                .selected_text(self.quantize.label())
+                .show_ui(ui, |ui| {
+                    for q in Quantize::ALL {
+                        ui.selectable_value(&mut self.quantize, q, q.label());
+                    }
+                })
+                .response
+                .on_hover_text("Grille d'enregistrement et d'affichage. « Aucune » : les coups sont gardés au tick près (96 par noire).");
+            if ui
+                .add_enabled(self.quantize != Quantize::Off, egui::Button::new("Quantifier"))
+                .on_hover_text("Caler toutes les notes de la séquence sur cette grille")
+                .clicked()
+            {
+                let q = self.quantize;
+                self.seq_mut().quantize(q);
+                self.push_arrangement();
+            }
+            ui.separator();
+            ui.label("Vélocité");
+            ui.add(egui::DragValue::new(&mut self.default_velocity).range(1..=127))
+                .on_hover_text("Force des coups posés à la souris et joués au clavier");
+            ui.separator();
+            if ui.button("🗑 Effacer").on_hover_text("Vider cette séquence").clicked() {
+                self.seq_mut().notes.clear();
+                self.push_arrangement();
             }
         });
     }
@@ -544,6 +1061,8 @@ impl App {
                 (Tab::Mix, "🎚 Filtre & mix"),
                 (Tab::Effects, "✨ Effets"),
                 (Tab::Record, "🎙 Enregistrer"),
+                (Tab::Song, "🎼 Song"),
+                (Tab::Midi, "🎹 MIDI"),
             ] {
                 ui.selectable_value(&mut self.tab, t, label);
             }
@@ -554,7 +1073,9 @@ impl App {
             } else {
                 &self.pads[pad].name
             };
-            ui.strong(format!("Pad {} : {}", pad + 1, name));
+            if matches!(self.tab, Tab::Sample | Tab::Mix | Tab::Record) {
+                ui.strong(format!("Pad {} : {}", pad + 1, name));
+            }
         });
         ui.separator();
         match self.tab {
@@ -562,7 +1083,186 @@ impl App {
             Tab::Mix => self.mix_tab(ui),
             Tab::Effects => self.fx_tab(ui),
             Tab::Record => self.record_tab(ui),
+            Tab::Song => self.song_tab(ui),
+            Tab::Midi => self.midi_tab(ui),
         }
+    }
+
+    fn song_tab(&mut self, ui: &mut egui::Ui) {
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            if ui
+                .checkbox(&mut self.song_mode, "Mode Song actif")
+                .changed()
+            {
+                changed = true;
+            }
+            let bars: u32 = self
+                .song
+                .iter()
+                .filter_map(|s| {
+                    self.sequences
+                        .get(s.sequence)
+                        .map(|q| q.bars as u32 * s.repeats)
+                })
+                .sum();
+            let secs = bars as f32 * 4.0 * 60.0 / self.bpm;
+            ui.label(format!(
+                "{bars} mesures · {}:{:02}",
+                secs as u32 / 60,
+                secs as u32 % 60
+            ));
+        });
+        // Étape en cours de lecture (les répétitions sont dépliées dans `order`).
+        let playing_step = (self.song_mode && self.playing).then(|| {
+            let section = self.section_pos.load(Ordering::Relaxed);
+            let mut acc = 0u32;
+            self.song
+                .iter()
+                .position(|s| {
+                    if s.sequence < self.sequences.len() {
+                        acc += s.repeats.clamp(1, 99);
+                    }
+                    section < acc
+                })
+                .unwrap_or(usize::MAX)
+        });
+        let mut action: Option<(usize, i32)> = None;
+        egui::Grid::new("song").striped(true).show(ui, |ui| {
+            for (i, step) in self.song.iter_mut().enumerate() {
+                let label = format!("{:>2}.", i + 1);
+                if playing_step == Some(i) {
+                    ui.colored_label(Color32::from_rgb(255, 150, 40), format!("▶ {label}"));
+                } else {
+                    ui.label(label);
+                }
+                let current = self
+                    .sequences
+                    .get(step.sequence)
+                    .map_or("—".to_string(), |s| {
+                        format!("{:02} · {}", step.sequence + 1, s.name)
+                    });
+                let before = step.sequence;
+                egui::ComboBox::from_id_salt(("song-seq", i))
+                    .width(180.0)
+                    .selected_text(current)
+                    .show_ui(ui, |ui| {
+                        for (j, s) in self.sequences.iter().enumerate() {
+                            ui.selectable_value(
+                                &mut step.sequence,
+                                j,
+                                format!("{:02} · {}", j + 1, s.name),
+                            );
+                        }
+                    });
+                changed |= before != step.sequence;
+                changed |= ui
+                    .add(
+                        egui::DragValue::new(&mut step.repeats)
+                            .range(1..=99)
+                            .prefix("× "),
+                    )
+                    .changed();
+                if ui.small_button("⬆").clicked() {
+                    action = Some((i, -1));
+                }
+                if ui.small_button("⬇").clicked() {
+                    action = Some((i, 1));
+                }
+                if ui.small_button("✖").clicked() {
+                    action = Some((i, 0));
+                }
+                ui.end_row();
+            }
+        });
+        if let Some((i, dir)) = action {
+            match dir {
+                0 => {
+                    self.song.remove(i);
+                }
+                -1 if i > 0 => self.song.swap(i, i - 1),
+                1 if i + 1 < self.song.len() => self.song.swap(i, i + 1),
+                _ => {}
+            }
+            changed = true;
+        }
+        if ui.button("＋ Ajouter une étape").clicked() {
+            self.song.push(SongStep {
+                sequence: self.current,
+                repeats: 1,
+            });
+            changed = true;
+        }
+        ui.label(
+            egui::RichText::new(
+                "Chaque étape joue une séquence un certain nombre de fois. Cochez « Mode Song » pour enchaîner ; \
+                 l'export audio rend alors le morceau entier.",
+            )
+            .weak(),
+        );
+        if changed {
+            self.push_arrangement();
+        }
+    }
+
+    fn midi_tab(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Entrées");
+        if self.midi.names.is_empty() {
+            ui.label("Aucun contrôleur MIDI détecté. Branchez-le puis relancez l'application.");
+        } else {
+            for n in &self.midi.names {
+                ui.label(format!("• {n}"));
+            }
+            ui.label(
+                egui::RichText::new("Notes 36 à 51 (C1 à D#2) = pads 1 à 16, avec la vélocité.")
+                    .weak(),
+            );
+        }
+        ui.add_space(8.0);
+        ui.heading("Sortie");
+        ui.horizontal(|ui| {
+            let current = self
+                .midi_out
+                .port_name
+                .clone()
+                .unwrap_or_else(|| "Aucune".into());
+            let mut choice: Option<Option<String>> = None;
+            egui::ComboBox::from_id_salt("midi-out")
+                .width(260.0)
+                .selected_text(current.clone())
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(self.midi_out.port_name.is_none(), "Aucune")
+                        .clicked()
+                    {
+                        choice = Some(None);
+                    }
+                    for n in &self.midi_out_names {
+                        if ui.selectable_label(current == *n, n).clicked() {
+                            choice = Some(Some(n.clone()));
+                        }
+                    }
+                });
+            if ui
+                .button("⟳")
+                .on_hover_text("Actualiser la liste")
+                .clicked()
+            {
+                self.midi_out_names = midi::output_names();
+            }
+            if let Some(c) = choice {
+                if let Err(e) = self.midi_out.select(c.as_deref()) {
+                    self.status = format!("Erreur : {e:#}");
+                }
+            }
+        });
+        ui.label(
+            egui::RichText::new(
+                "Chaque coup joué (séquence, pads, Note Repeat) part sur le canal 10, notes 36 à 51 : \
+                 pratique pour piloter une boîte à rythmes ou un logiciel.",
+            )
+            .weak(),
+        );
     }
 
     fn sample_tab(&mut self, ui: &mut egui::Ui) {
@@ -577,7 +1277,7 @@ impl App {
                 }
             }
             if ui.button("▶ Écouter").clicked() {
-                self.pad_hit(pad, 110, false);
+                self.pad_hit(pad, self.default_velocity.max(100), false);
             }
             let mut looping = self.pads[pad].looping;
             if ui
@@ -951,128 +1651,261 @@ impl App {
         ).weak());
     }
 
-    fn grid_ui(&mut self, ui: &mut egui::Ui) {
-        let steps = self.pattern.steps();
-        let name_w = 190.0;
-        const GAP: f32 = 3.0;
-        const BAR_GAP: f32 = 6.0;
-        ui.spacing_mut().item_spacing.x = GAP;
-        let bar_gaps = (self.pattern.bars - 1) as f32 * (BAR_GAP + GAP);
-        let avail = ui.available_width() - name_w - 2.0 * GAP - bar_gaps - 4.0;
-        let cell = (avail / steps as f32 - GAP).clamp(10.0, 34.0);
-        let pos = self.position.load(Ordering::Relaxed);
-        let play_step = (pos != u32::MAX).then_some((pos / TICKS_PER_STEP) as usize);
-        let mut changed = false;
-
-        // Numéros des temps
-        ui.horizontal(|ui| {
-            ui.add_space(name_w);
-            for s in 0..steps {
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(cell, 16.0), Sense::hover());
-                if s % STEPS_PER_BAR == STEPS_PER_BAR - 1 && s + 1 < steps {
-                    ui.add_space(BAR_GAP);
-                }
-                if s % 4 == 0 {
-                    let txt = format!("{}.{}", s / STEPS_PER_BAR + 1, (s % STEPS_PER_BAR) / 4 + 1);
-                    ui.painter().text(
-                        rect.left_center(),
-                        egui::Align2::LEFT_CENTER,
-                        txt,
-                        egui::FontId::proportional(11.0),
-                        Color32::GRAY,
-                    );
-                }
+    /// Colonne des pads (bouton jouer + nom), alignée sur les lignes de la grille.
+    fn pad_column(&mut self, ui: &mut egui::Ui, row_h: f32, header_h: f32) {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.add_space(header_h);
+            for pad in 0..self.visible_rows.min(NUM_PADS) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
+                    let lit = self.flash[pad].is_some_and(|t| t.elapsed().as_millis() < 120);
+                    let fill = if lit {
+                        Color32::from_rgb(255, 150, 40)
+                    } else {
+                        ui.visuals().widgets.inactive.weak_bg_fill
+                    };
+                    let resp = ui
+                        .add_sized(
+                            [30.0, row_h - 2.0],
+                            egui::Button::new(format!("{}", pad + 1)).fill(fill),
+                        )
+                        .on_hover_text(format!(
+                            "Jouer (touche {})",
+                            PAD_LABELS_AZERTY.get(pad).unwrap_or(&"")
+                        ));
+                    if self.note_repeat {
+                        if resp.is_pointer_button_down_on() && self.mouse_repeat != Some(pad) {
+                            if let Some(old) = self.mouse_repeat.take() {
+                                self.pad_up(old);
+                            }
+                            self.mouse_repeat = Some(pad);
+                            self.pad_down(pad);
+                        }
+                    } else if resp.clicked() {
+                        self.pad_down(pad);
+                    }
+                    let name = if self.pads[pad].name.is_empty() {
+                        "(vide)".to_string()
+                    } else {
+                        self.pads[pad].name.clone()
+                    };
+                    if ui
+                        .add_sized(
+                            [150.0, row_h - 2.0],
+                            egui::Button::new(name)
+                                .truncate()
+                                .selected(self.selected == pad),
+                        )
+                        .on_hover_text(
+                            "Sélectionner ce pad pour l'éditer (forme d'onde, filtre, effets)",
+                        )
+                        .clicked()
+                    {
+                        self.selected = pad;
+                    }
+                });
+                ui.add_space(2.0);
             }
         });
+    }
 
-        for pad in 0..self.visible_rows.min(NUM_PADS) {
-            ui.horizontal(|ui| {
-                ui.allocate_ui_with_layout(
-                    Vec2::new(name_w, cell),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        let lit = self.flash[pad].is_some_and(|t| t.elapsed().as_millis() < 120);
-                        let fill = if lit {
-                            Color32::from_rgb(255, 150, 40)
-                        } else {
-                            ui.visuals().widgets.inactive.weak_bg_fill
-                        };
-                        if ui
-                            .add_sized(
-                                [30.0, cell],
-                                egui::Button::new(format!("{}", pad + 1)).fill(fill),
-                            )
-                            .on_hover_text(format!(
-                                "Jouer (touche {})",
-                                PAD_LABELS_AZERTY.get(pad).unwrap_or(&"")
-                            ))
-                            .clicked()
-                        {
-                            self.pad_hit(pad, 110, false);
+    /// Grille de la séquence courante. La résolution suit la quantification ; les notes hors
+    /// grille sont marquées d'un trait à leur position exacte.
+    fn grid_ui(&mut self, ui: &mut egui::Ui) {
+        const ROW_H: f32 = 26.0;
+        const HEADER_H: f32 = 18.0;
+        let rows = self.visible_rows.min(NUM_PADS);
+        let col_ticks = match self.quantize {
+            Quantize::Off => TICKS_PER_STEP,
+            q => q.ticks(),
+        };
+        let len = self.seq().length_ticks();
+        let cols = (len / col_ticks) as usize;
+        let cols_per_beat = (PPQN / col_ticks) as usize;
+        let cols_per_bar = cols_per_beat * 4;
+
+        ui.horizontal_top(|ui| {
+            self.pad_column(ui, ROW_H, HEADER_H);
+            let avail = ui.available_width() - 4.0;
+            let cell = (avail / cols as f32).clamp(14.0, 34.0);
+            let width = cell * cols as f32;
+            let height = HEADER_H + rows as f32 * ROW_H;
+            ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+            let mut area = egui::ScrollArea::horizontal();
+            if let Some(off) = self.grid_scroll.take() {
+                area = area.horizontal_scroll_offset(off);
+            }
+            area
+                .id_salt(("grid", self.current))
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    let (rect, resp) =
+                        ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
+                    let painter = ui.painter_at(rect);
+                    let clip = ui.clip_rect();
+                    let first = (((clip.left() - rect.left()) / cell).floor().max(0.0)) as usize;
+                    let last = (((clip.right() - rect.left()) / cell).ceil() as usize).min(cols);
+                    let x_of_tick = |t: u32| rect.left() + t as f32 / col_ticks as f32 * cell;
+                    // En-tête : mesures et temps
+                    for c in first..last {
+                        let x = rect.left() + c as f32 * cell;
+                        if c % cols_per_bar == 0 {
+                            painter.text(
+                                egui::pos2(x + 2.0, rect.top() + HEADER_H / 2.0),
+                                egui::Align2::LEFT_CENTER,
+                                format!("{}", c / cols_per_bar + 1),
+                                egui::FontId::proportional(12.0),
+                                Color32::from_gray(210),
+                            );
+                        } else if c % cols_per_beat == 0 && cell * cols_per_beat as f32 >= 24.0 {
+                            painter.text(
+                                egui::pos2(x + 2.0, rect.top() + HEADER_H / 2.0),
+                                egui::Align2::LEFT_CENTER,
+                                format!(".{}", (c % cols_per_bar) / cols_per_beat + 1),
+                                egui::FontId::proportional(10.0),
+                                Color32::GRAY,
+                            );
                         }
-                        let name = if self.pads[pad].name.is_empty() {
-                            "(vide)".to_string()
-                        } else {
-                            self.pads[pad].name.clone()
-                        };
-                        let sel = self.selected == pad;
-                        if ui
-                            .add_sized(
-                                [150.0, cell],
-                                egui::Button::new(name).truncate().selected(sel),
-                            )
-                            .on_hover_text(
-                                "Sélectionner ce pad pour l'éditer (forme d'onde, filtre, effets)",
-                            )
-                            .clicked()
-                        {
-                            self.selected = pad;
+                    }
+                    // Cases
+                    let top = rect.top() + HEADER_H;
+                    for r in 0..rows {
+                        let y = top + r as f32 * ROW_H;
+                        for c in first..last {
+                            let x = rect.left() + c as f32 * cell;
+                            let shade = if (c / cols_per_beat).is_multiple_of(2) {
+                                Color32::from_gray(52)
+                            } else {
+                                Color32::from_gray(40)
+                            };
+                            painter.rect_filled(
+                                egui::Rect::from_min_size(
+                                    egui::pos2(x + 1.0, y + 1.0),
+                                    Vec2::new(cell - 2.0, ROW_H - 4.0),
+                                ),
+                                CornerRadius::same(2),
+                                shade,
+                            );
                         }
-                    },
-                );
-                for s in 0..steps {
-                    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(cell), Sense::click());
-                    let v = self.pattern.get(pad, s);
-                    let beat_shade = if (s / 4) % 2 == 0 {
-                        Color32::from_gray(52)
-                    } else {
-                        Color32::from_gray(40)
-                    };
-                    let fill = match v {
-                        0 => beat_shade,
-                        127.. => Color32::from_rgb(255, 150, 40),
-                        _ => Color32::from_rgb(200, 90, 30),
-                    };
-                    let stroke = if play_step == Some(s) {
-                        Stroke::new(2.0, Color32::WHITE)
-                    } else {
-                        Stroke::new(1.0, Color32::from_gray(25))
-                    };
-                    ui.painter().rect(
-                        rect.shrink(1.0),
-                        CornerRadius::same(3),
-                        fill,
-                        stroke,
-                        egui::StrokeKind::Inside,
-                    );
-                    let accent = resp.secondary_clicked()
-                        || (resp.clicked() && ui.input(|i| i.modifiers.shift));
-                    if accent {
-                        self.pattern.set(pad, s, if v == 127 { 0 } else { 127 });
-                        changed = true;
-                    } else if resp.clicked() {
-                        self.pattern.set(pad, s, if v == 0 { 100 } else { 0 });
-                        changed = true;
                     }
-                    if s % STEPS_PER_BAR == STEPS_PER_BAR - 1 && s + 1 < steps {
-                        ui.add_space(BAR_GAP);
+                    // Notes
+                    let (t_from, t_to) = (first as u32 * col_ticks, last as u32 * col_ticks);
+                    for n in self
+                        .seq()
+                        .notes
+                        .iter()
+                        .filter(|n| n.pad < rows && n.tick >= t_from && n.tick < t_to)
+                    {
+                        let c = n.tick / col_ticks;
+                        let x = rect.left() + c as f32 * cell;
+                        let y = top + n.pad as f32 * ROW_H;
+                        let v = n.velocity as f32 / 127.0;
+                        let fill = if n.velocity >= 127 {
+                            Color32::from_rgb(255, 170, 60)
+                        } else {
+                            Color32::from_rgb(
+                                (120.0 + 110.0 * v) as u8,
+                                (50.0 + 60.0 * v) as u8,
+                                20,
+                            )
+                        };
+                        let cell_rect = egui::Rect::from_min_size(
+                            egui::pos2(x + 1.0, y + 1.0),
+                            Vec2::new(cell - 2.0, ROW_H - 4.0),
+                        );
+                        painter.rect_filled(cell_rect, CornerRadius::same(2), fill);
+                        // Barre de vélocité
+                        let bar_h = (ROW_H - 6.0) * v;
+                        painter.rect_filled(
+                            egui::Rect::from_min_max(
+                                egui::pos2(cell_rect.left() + 1.0, cell_rect.bottom() - 1.0 - bar_h),
+                                egui::pos2(cell_rect.left() + 3.0, cell_rect.bottom() - 1.0),
+                            ),
+                            0.0,
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 170),
+                        );
+                        if n.tick % col_ticks != 0 {
+                            let xt = x_of_tick(n.tick);
+                            painter.vline(
+                                xt,
+                                cell_rect.y_range(),
+                                Stroke::new(1.5, Color32::from_rgb(120, 220, 255)),
+                            );
+                        }
                     }
-                }
-            });
-        }
-        if changed {
-            self.push_pattern();
-        }
+                    // Barres de mesure
+                    for c in (first..=last).filter(|c| c % cols_per_bar == 0) {
+                        let x = rect.left() + c as f32 * cell;
+                        painter.vline(x, rect.y_range(), Stroke::new(1.5, Color32::from_gray(140)));
+                    }
+                    // Tête de lecture
+                    let pos = self.position.load(Ordering::Relaxed);
+                    if pos != u32::MAX && self.playing_sequence() == Some(self.current) {
+                        let x = x_of_tick(pos.min(len));
+                        painter.vline(x, rect.y_range(), Stroke::new(2.0, Color32::WHITE));
+                        // Suivre la tête de lecture quand elle sort de la vue.
+                        if !clip.x_range().contains(x) {
+                            self.grid_scroll = Some((x - rect.left() - 3.0 * cell).max(0.0));
+                        }
+                    }
+                    // Clics et molette
+                    let cell_at = |p: egui::Pos2| {
+                        let c = ((p.x - rect.left()) / cell).floor();
+                        let r = ((p.y - top) / ROW_H).floor();
+                        (c >= 0.0 && r >= 0.0 && (c as usize) < cols && (r as usize) < rows)
+                            .then(|| (r as usize, c as u32 * col_ticks))
+                    };
+                    let mut changed = false;
+                    if let Some((pad, t0)) = resp.interact_pointer_pos().and_then(cell_at) {
+                        let t1 = t0 + col_ticks;
+                        let v = self.seq().velocity_in(pad, t0, t1);
+                        let accent = resp.secondary_clicked()
+                            || (resp.clicked() && ui.input(|i| i.modifiers.shift));
+                        let dv = self.default_velocity;
+                        let seq = self.seq_mut();
+                        if accent {
+                            seq.remove_in(pad, t0, t1);
+                            if v != 127 {
+                                seq.add(Note { tick: t0, pad, velocity: 127 });
+                            }
+                            changed = true;
+                        } else if resp.clicked() {
+                            if v > 0 {
+                                seq.remove_in(pad, t0, t1);
+                            } else {
+                                seq.add(Note { tick: t0, pad, velocity: dv });
+                            }
+                            changed = true;
+                        }
+                    }
+                    if let Some((pad, t0)) = resp.hover_pos().and_then(cell_at) {
+                        let t1 = t0 + col_ticks;
+                        let v = self.seq().velocity_in(pad, t0, t1);
+                        if v > 0 {
+                            let dy = ui.input(|i| i.smooth_scroll_delta.y);
+                            if dy != 0.0 {
+                                ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
+                                self.wheel_acc += dy;
+                                let steps = (self.wheel_acc / 12.0).trunc();
+                                if steps != 0.0 {
+                                    self.wheel_acc -= steps * 12.0;
+                                    self.seq_mut().nudge_velocity(pad, t0, t1, steps as i32 * 4);
+                                    changed = true;
+                                }
+                            }
+                            let v = self.seq().velocity_in(pad, t0, t1);
+                            resp.clone().on_hover_text(format!(
+                                "Vélocité {v} · molette pour la changer · clic : effacer · clic droit : accent"
+                            ));
+                        }
+                    }
+                    if changed {
+                        self.push_arrangement();
+                    }
+                });
+        });
         if self.visible_rows < NUM_PADS && ui.button("＋ Ajouter une ligne").clicked() {
             self.visible_rows += 1;
         }
@@ -1083,29 +1916,36 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if !ctx.egui_wants_keyboard_input() {
-            let mut pressed: Vec<usize> = Vec::new();
+            let mut down: Vec<usize> = Vec::new();
+            let mut up: Vec<usize> = Vec::new();
             let mut space = false;
+            let mut save = false;
             ctx.input(|i| {
                 for ev in &i.events {
                     if let egui::Event::Key {
                         key,
                         physical_key,
-                        pressed: true,
+                        pressed,
                         repeat: false,
                         modifiers,
                         ..
                     } = ev
                     {
                         if modifiers.command || modifiers.ctrl {
+                            save |= *pressed && *key == egui::Key::S;
                             continue;
                         }
                         if *key == egui::Key::Space {
-                            space = true;
+                            space |= *pressed;
                         } else if let Some(pad) = PAD_KEYS
                             .iter()
                             .position(|k| *k == physical_key.unwrap_or(*key))
                         {
-                            pressed.push(pad);
+                            if *pressed {
+                                down.push(pad);
+                            } else {
+                                up.push(pad);
+                            }
                         }
                     }
                 }
@@ -1113,22 +1953,57 @@ impl eframe::App for App {
             if space {
                 self.toggle_play();
             }
-            for pad in pressed {
-                self.pad_hit(pad, 110, false);
+            if save {
+                self.save_project_dialog(false);
+            }
+            for pad in down {
+                if !self.held[pad] {
+                    self.held[pad] = true;
+                    self.pad_down(pad);
+                }
+            }
+            for pad in up {
+                self.held[pad] = false;
+                self.pad_up(pad);
+            }
+        }
+        if let Some(pad) = self.mouse_repeat {
+            if !ctx.input(|i| i.pointer.primary_down()) {
+                self.mouse_repeat = None;
+                self.pad_up(pad);
             }
         }
         while let Ok((pad, vel)) = self.midi_rx.try_recv() {
-            self.pad_hit(pad, vel, true);
+            if vel == 0 {
+                continue;
+            }
+            if self.note_repeat {
+                self.flash[pad] = Some(Instant::now());
+            } else {
+                self.pad_hit(pad, vel, true);
+            }
         }
-        if self
-            .flash
-            .iter()
-            .any(|f| f.is_some_and(|t| t.elapsed().as_millis() < 120))
+        // Coups du Note Repeat : on les allume et, en enregistrement, on les inscrit.
+        let mut hits = Vec::new();
+        while let Ok(h) = self.repeat_rx.pop() {
+            hits.push(h);
+        }
+        for h in hits {
+            self.flash[h.pad] = Some(Instant::now());
+            if self.recording && self.playing {
+                self.record_note(h.pad, h.velocity, h.section, h.tick, false);
+            }
+        }
+        if self.note_repeat
+            || self
+                .flash
+                .iter()
+                .any(|f| f.is_some_and(|t| t.elapsed().as_millis() < 120))
         {
             ctx.request_repaint_after(std::time::Duration::from_millis(30));
         }
         egui::Panel::bottom("status").show(ui, |ui| {
-            ui.label(format!("{}   ·   Clic : coup   ·   Clic droit : accent   ·   Espace : lecture   ·   Pads : WXCV / QSDF / AZER / 1234", self.status));
+            ui.label(format!("{}   ·   Clic : coup   ·   Clic droit : accent   ·   Molette : vélocité   ·   Espace : lecture   ·   Pads : WXCV / QSDF / AZER / 1234", self.status));
         });
         egui::Panel::bottom("editor")
             .resizable(true)
@@ -1143,12 +2018,162 @@ impl eframe::App for App {
         egui::CentralPanel::default().show(ui, |ui| {
             self.transport_ui(ui);
             ui.separator();
+            self.sequence_bar(ui);
+            ui.separator();
             egui::ScrollArea::vertical()
+                .id_salt("grid-v")
                 .auto_shrink([false, false])
                 .show(ui, |ui| self.grid_ui(ui));
         });
         if self.playing {
             ctx.request_repaint();
         }
+    }
+}
+
+/// Chemin de `f` relatif à `dir` si `f` est dedans, sinon absolu.
+fn relative_to(f: &Path, dir: &Path) -> String {
+    let abs = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let (f, dir) = (abs(f), abs(dir));
+    f.strip_prefix(&dir)
+        .map(|r| r.to_path_buf())
+        .unwrap_or(f)
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Nom de fichier sûr à partir d'un nom de pad.
+fn safe_name(name: &str) -> String {
+    let s: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if s.is_empty() {
+        "son".into()
+    } else {
+        s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_file_round_trips() {
+        let mut seq = Sequence::empty(2);
+        seq.name = "Couplet".into();
+        seq.add(Note {
+            tick: 37,
+            pad: 3,
+            velocity: 88,
+        });
+        let project = ProjectFile {
+            version: 1,
+            bpm: 94.0,
+            swing: 62.0,
+            colour_on: true,
+            sequences: vec![seq.clone(), Sequence::empty(8)],
+            current: 1,
+            song: vec![
+                SongStep {
+                    sequence: 0,
+                    repeats: 4,
+                },
+                SongStep {
+                    sequence: 1,
+                    repeats: 1,
+                },
+            ],
+            song_mode: true,
+            fx: FxParams::default(),
+            pads: vec![PadFile {
+                name: "kick".into(),
+                file: Some("sons/kick.wav".into()),
+                ..Default::default()
+            }],
+        };
+        let json = serde_json::to_string(&project).unwrap();
+        let back: ProjectFile = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.sequences[0], seq);
+        assert_eq!(back.song, project.song);
+        assert_eq!(back.pads[0].file.as_deref(), Some("sons/kick.wav"));
+        assert_eq!(
+            song_order(&back.song, back.sequences.len()),
+            vec![0, 0, 0, 0, 1]
+        );
+    }
+
+    #[test]
+    fn paths_are_stored_relative_to_the_project() {
+        let dir = std::env::temp_dir().join("mpc-sampler-rel-test");
+        std::fs::create_dir_all(dir.join("sons")).unwrap();
+        let f = dir.join("sons/a.wav");
+        std::fs::write(&f, b"x").unwrap();
+        assert_eq!(relative_to(&f, &dir), "sons/a.wav");
+        assert_eq!(safe_name("Caisse claire/2"), "Caisse_claire_2");
+        assert_eq!(safe_name(""), "son");
+    }
+
+    /// Aller-retour complet d'un projet. Demande une sortie audio : `cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn project_save_and_open_restore_everything() {
+        let mut app = App::new(None, egui::Context::default()).unwrap();
+        let dir = std::env::temp_dir().join("mpc-sampler-proj-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Un son sans fichier (comme un enregistrement) sur le pad 7.
+        app.set_source(6, "enregistrement".into(), vec![0.5; 4000], 44_100);
+        app.pads[6].start = 100;
+        app.pads[6].end = 3000;
+        app.pads[6].params.cutoff_hz = 1234.0;
+        app.selected = 0;
+        app.chop(vec![0, 5000]);
+        let mut s = Sequence::empty(16);
+        s.name = "Refrain".into();
+        s.add(Note {
+            tick: 1000,
+            pad: 6,
+            velocity: 77,
+        });
+        app.sequences.push(s);
+        app.song = vec![SongStep {
+            sequence: 1,
+            repeats: 3,
+        }];
+        app.song_mode = true;
+        app.bpm = 101.0;
+        let path = dir.join("essai.mpcproj");
+        assert_eq!(app.write_project(&path).unwrap(), 1);
+        assert!(dir.join("essai_sons").read_dir().unwrap().count() == 1);
+
+        let mut other = App::new(None, egui::Context::default()).unwrap();
+        other.open_project(&path);
+        assert!(
+            other.status.starts_with("Projet ouvert :"),
+            "{}",
+            other.status
+        );
+        assert_eq!(other.bpm, 101.0);
+        assert_eq!(other.sequences.len(), 2);
+        assert_eq!(other.sequences[1].name, "Refrain");
+        assert_eq!(other.sequences[1].bars, 16);
+        assert_eq!(other.order, vec![1, 1, 1]);
+        assert_eq!(other.pads[6].name, "enregistrement");
+        assert_eq!((other.pads[6].start, other.pads[6].end), (100, 3000));
+        assert_eq!(other.pads[6].params.cutoff_hz, 1234.0);
+        // Les deux tranches du pad 1 partagent le même fichier.
+        assert_eq!(other.pads[0].path, other.pads[1].path);
+        assert!(Arc::ptr_eq(
+            other.pads[0].source.as_ref().unwrap(),
+            other.pads[1].source.as_ref().unwrap()
+        ));
     }
 }

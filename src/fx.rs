@@ -3,7 +3,7 @@
 use std::f32::consts::PI;
 
 /// Type de filtre d'un pad.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum FilterType {
     #[default]
     Off,
@@ -174,7 +174,7 @@ impl Reverb {
 }
 
 /// Division rythmique du delay.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum DelayDivision {
     Quarter,
     DottedEighth,

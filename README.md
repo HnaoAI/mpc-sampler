@@ -15,7 +15,8 @@ Fiche technique et sources : voir le document « Fiche technique : son MPC60 et 
 | 1 | Fiche son + pile technique | fait |
 | 2 | Moteur sonore : samples, couleur 12 bits, voix, horloge 96 PPQN, swing | fait |
 | 3 | Interface graphique (egui) : grille de pas, boucles, tempo, swing | fait |
-| 4 | Pads au clavier / MIDI, enregistrement, formats MP3/FLAC/AIFF, app Mac | en cours |
+| 4 | Pads au clavier / MIDI, enregistrement, formats MP3/FLAC/AIFF, app Mac | fait |
+| 5 | Séquenceur complet : 99 séquences, mode Song, quantification, Note Repeat, vélocité, sortie MIDI, projets | fait |
 
 ## Installation
 
@@ -32,14 +33,27 @@ cargo run --release
 La fenêtre s'ouvre avec le kit de batterie acoustique et une boucle d'exemple.
 
 - **Clic** sur une case : pose ou enlève un coup. **Clic droit** (ou Maj + clic) : accent.
-- **Espace** ou ▶ : lecture / arrêt. La case jouée est entourée en blanc.
-- **Tempo**, **Swing** (50 à 75 %), **Mesures** (1 à 4 ; en allongeant, la boucle est recopiée).
+  **Molette** sur un coup : change sa vélocité (la barre blanche dans la case la montre).
+- **Espace** ou ▶ : lecture / arrêt. Un trait blanc suit la lecture, la grille défile toute seule.
+- **Tempo**, **Swing** (50 à 75 %).
+- **Séquences** : jusqu'à 99, chacune de 1 à 64 mesures (en allongeant, le contenu est recopié).
+  ＋ crée une séquence vide, ⧉ copie la séquence courante ; le nom est modifiable.
+- **Quantif.** : grille d'enregistrement et d'affichage (1/8, 1/8 T, 1/16, 1/16 T, 1/32) ou **Aucune** :
+  les coups sont alors gardés au tick près (96 par noire), marqués d'un trait bleu dans la case.
+  **Quantifier** cale après coup toute la séquence sur la grille choisie.
+- **Vélocité** : force des coups posés à la souris et joués au clavier.
+- **🔁 Note Repeat** : tant qu'un pad est tenu (touche, clic maintenu ou contrôleur MIDI), il se répète
+  au rythme choisi (1/8 à 1/32, triolets compris), calé sur le tempo et le swing. Avec ● Rec, les coups s'inscrivent.
+- **Mode Song** : enchaîne les séquences dans l'ordre de l'onglet 🎼 Song (chaque étape = une séquence × N fois).
 - **Couleur MPC** : active ou coupe le son 12 bits / 40 kHz pour comparer.
 - Bouton numéroté : écouter le pad. Bouton avec le nom : charger un autre WAV sur ce pad.
 - **Pads au clavier** (positions 4 × 4 comme sur la machine) : `W X C V` = pads 1–4, `Q S D F` = 5–8, `A Z E R` = 9–12, `1 2 3 4` = 13–16 (clavier AZERTY).
 - **Contrôleur MIDI** : branché avant le lancement, ses notes 36 à 51 jouent les pads 1 à 16.
-- **● Rec** pendant la lecture : les pads joués s'inscrivent dans la grille, calés sur la double-croche la plus proche.
-- **Ouvrir / Enregistrer la grille** (format texte ci-dessous), **Charger un kit** (dossier de sons), **Exporter** la boucle (4 tours) en WAV, AIFF, FLAC ou MP3 320 kb/s.
+- **● Rec** pendant la lecture : les pads joués s'inscrivent dans la séquence qui joue, selon la quantification.
+- **Projet** (`.mpcproj`, ⌘S) : séquences, song, tempo, swing, réglages des pads et effets, et l'emplacement des sons.
+  Les sons enregistrés dans l'app sont copiés en WAV dans un dossier `<projet>_sons` à côté du fichier.
+- **Charger un kit** (dossier de sons), **Exporter l'audio** en WAV, AIFF, FLAC ou MP3 320 kb/s
+  (la boucle 4 fois, ou le morceau entier en mode Song), **Grille texte** (format ci-dessous) pour la séquence courante.
 - Sons acceptés : WAV, AIFF, MP3, FLAC, OGG, M4A/AAC.
 - Cliquez sur le **nom d'un pad** pour l'ouvrir dans l'éditeur en bas de la fenêtre :
   - **〰 Sample** : forme d'onde, marqueurs DÉBUT (vert) et FIN (rouge) à glisser, mode **Boucle**,
@@ -49,6 +63,9 @@ La fenêtre s'ouvre avec le kit de batterie acoustique et une boucle d'exemple.
     envois vers la réverbération et le delay.
   - **✨ Effets** : réverbération (taille, amortissement, niveau) et delay ping-pong calé sur le tempo.
   - **🎙 Enregistrer** : enregistre une entrée audio sur le pad, avec départ automatique au-dessus d'un seuil.
+  - **🎼 Song** : liste des étapes (séquence, nombre de répétitions, ordre), durée totale.
+  - **🎹 MIDI** : contrôleurs détectés et choix de la **sortie MIDI** : chaque coup joué part sur le canal 10,
+    notes 36 à 51, pour piloter une autre machine ou un logiciel.
 
 ### Enregistrer le son du Mac (navigateur, lecteur…)
 
