@@ -30,4 +30,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" target/macos/*.dmg --title "MPC Sampler $GITHUB_REF_NAME" --notes "Application Mac (Intel et Apple Silicon). Au premier lancement : clic droit sur l'app, puis Ouvrir."
+        run: |
+          gh release create "$GITHUB_REF_NAME" target/macos/*.dmg \
+            --title "MPC Sampler $GITHUB_REF_NAME" \
+            --notes "Application Mac (Intel et Apple Silicon). Au premier lancement, clic droit sur l'app puis Ouvrir."
