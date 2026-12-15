@@ -1,0 +1,8 @@
+# Boucle pour le kit acoustique (examples/kit-acoustique), 2 mesures.
+# 1 grosse caisse, 2 caisse claire, 3 charleston fermé, 4 charleston ouvert, 5 caisse claire douce (notes fantômes)
+# pad  |1 . . . 2 . . . 3 . . . 4 . . . |1 . . . 2 . . . 3 . . . 4 . . . |
+1       X . . . . . . x . . x . . . . . | X . . . . . . x . . . . . x . .
+2       . . . . X . . . . . . . X . . . | . . . . X . . . . . . . X . . .
+3       x . x x x . x . x . x x x . . . | x . x . x . x x x . x . x . x .
+4       . . . . . . . . . . . . . . x . | . . . . . . . . . . . . . . . x
+5       . . . . . . . x . x . . . . . x | . . . . . x . . . x . . . . . .

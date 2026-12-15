@@ -209,7 +209,7 @@ impl Engine {
                 v.pos += 1;
             }
             self.voices.retain(|v| v.pos < v.sample.data.len());
-            let y = (mix * self.master_gain).clamp(-1.0, 1.0);
+            let y = soft_clip(mix * self.master_gain);
             frame.iter_mut().for_each(|s| *s = y);
         }
     }
@@ -227,6 +227,17 @@ impl Engine {
         self.playing = false; // laisse sonner la fin sans relancer la boucle
         self.process(&mut out[loop_frames * 2..], 2);
         out
+    }
+}
+
+/// Limiteur doux : linéaire jusqu'à 0,8, puis arrondi vers 1,0 sans jamais le dépasser.
+pub fn soft_clip(y: f32) -> f32 {
+    const KNEE: f32 = 0.8;
+    let a = y.abs();
+    if a <= KNEE {
+        y
+    } else {
+        y.signum() * (KNEE + (1.0 - KNEE) * ((a - KNEE) / (1.0 - KNEE)).tanh())
     }
 }
 
@@ -290,7 +301,15 @@ mod tests {
         }));
         let mut out = vec![0.0; 8];
         e.process(&mut out, 2);
-        assert_eq!(out[0], 1.0);
+        assert!(out[0] > 0.9);
+    }
+
+    #[test]
+    fn soft_clip_never_exceeds_full_scale() {
+        assert_eq!(soft_clip(0.5), 0.5);
+        assert!(soft_clip(3.0) <= 1.0 && soft_clip(3.0) > 0.99);
+        assert!(soft_clip(-3.0) >= -1.0);
+        assert!(soft_clip(0.9) < 0.9);
     }
 
     #[test]

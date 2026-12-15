@@ -27,6 +27,9 @@ Fiche technique et sources : voir le document « Fiche technique : son MPC60 et 
 # Écouter la boucle de démo (batterie synthétique) sur la carte son
 cargo run --release -- play
 
+# Écouter la boucle avec le kit de vraie batterie fourni (samples CC0)
+cargo run --release -- play --kit examples/kit-acoustique --pattern examples/acoustique.txt --bpm 92 --swing 60
+
 # Avec vos samples et votre grille
 cargo run --release -- play --kit ./mes-samples --pattern examples/boom-bap.txt --bpm 92 --swing 62
 

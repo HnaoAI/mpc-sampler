@@ -1,3 +1,4 @@
 /target
 *.wav
+!examples/kit-acoustique/*.wav
 !examples/**/*.wav
