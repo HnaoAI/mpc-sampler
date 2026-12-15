@@ -140,6 +140,71 @@ impl Pattern {
         Ok(Self { bars, tracks })
     }
 
+    /// Écrit la grille au format texte lu par [`Pattern::parse`] (une ligne par piste non vide).
+    pub fn to_text(&self) -> String {
+        let mut out =
+            String::from("# pad  x = coup, X = accent, . = silence, | = barre de mesure\n");
+        for t in &self.tracks {
+            if t.steps.iter().all(|&v| v == 0) {
+                continue;
+            }
+            out.push_str(&format!("{:<3}", t.pad + 1));
+            for (i, &v) in t.steps.iter().enumerate() {
+                if i > 0 && i % STEPS_PER_BAR == 0 {
+                    out.push_str(" |");
+                }
+                out.push(' ');
+                out.push(match v {
+                    0 => '.',
+                    127.. => 'X',
+                    _ => 'x',
+                });
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    /// Vélocité du pas `step` pour le pad `pad` (0 si absent).
+    pub fn get(&self, pad: usize, step: usize) -> u8 {
+        self.tracks
+            .iter()
+            .find(|t| t.pad == pad)
+            .and_then(|t| t.steps.get(step).copied())
+            .unwrap_or(0)
+    }
+
+    /// Fixe la vélocité d'un pas, en créant la piste si besoin.
+    pub fn set(&mut self, pad: usize, step: usize, velocity: u8) {
+        let len = self.steps();
+        if step >= len {
+            return;
+        }
+        let idx = match self.tracks.iter().position(|t| t.pad == pad) {
+            Some(i) => i,
+            None => {
+                self.tracks.push(Track {
+                    pad,
+                    steps: vec![0; len],
+                });
+                self.tracks.len() - 1
+            }
+        };
+        self.tracks[idx].steps[step] = velocity.min(127);
+    }
+
+    /// Change le nombre de mesures. En allongeant, les mesures existantes sont recopiées.
+    pub fn set_bars(&mut self, bars: usize) {
+        let bars = bars.clamp(1, 4);
+        let old = self.steps();
+        let new = bars * STEPS_PER_BAR;
+        for t in self.tracks.iter_mut() {
+            t.steps.resize(old, 0);
+            t.steps = (0..new).map(|i| t.steps[i % old]).collect();
+        }
+        self.bars = bars;
+    }
+
     /// Boucle de démonstration sur 1 mesure : grosse caisse (pad 1), caisse claire (2), charleston (3).
     pub fn demo() -> Self {
         Self::parse(
@@ -200,6 +265,20 @@ mod tests {
         );
         assert!(Pattern::parse("17 x").is_err());
         assert!(Pattern::parse("1 xo").is_err());
+    }
+
+    #[test]
+    fn text_round_trip_and_editing() {
+        let mut p = Pattern::demo();
+        let again = Pattern::parse(&p.to_text()).unwrap();
+        assert_eq!(again, p);
+        p.set(5, 3, 127);
+        assert_eq!(p.get(5, 3), 127);
+        p.set_bars(2);
+        assert_eq!(p.steps(), 32);
+        assert_eq!(p.get(5, 19), 127); // la mesure 1 est recopiée dans la mesure 2
+        p.set_bars(1);
+        assert_eq!(p.get(5, 3), 127);
     }
 
     #[test]

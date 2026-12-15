@@ -4,6 +4,7 @@
 //! (interface, ligne de commande) lui parlent par une file sans verrou ([`rtrb`]) via un
 //! [`Controller`], pour ne jamais bloquer le son.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use crate::sample::Sample;
@@ -56,6 +57,7 @@ pub struct Engine {
     tick: u32,
     tick_frac: f64,
     tick_pending: bool,
+    position: Arc<AtomicU32>,
     pub master_gain: f32,
 }
 
@@ -76,6 +78,7 @@ impl Engine {
             tick: 0,
             tick_frac: 0.0,
             tick_pending: true,
+            position: Arc::new(AtomicU32::new(u32::MAX)),
             master_gain: 0.7,
         }
     }
@@ -85,6 +88,11 @@ impl Engine {
         let (tx, rx) = rtrb::RingBuffer::new(256);
         self.rx = Some(rx);
         Controller { tx }
+    }
+
+    /// Position de lecture partagée, en ticks (`u32::MAX` à l'arrêt), pour afficher la tête de lecture.
+    pub fn position_handle(&self) -> Arc<AtomicU32> {
+        self.position.clone()
     }
 
     pub fn sample_rate(&self) -> u32 {
@@ -212,6 +220,8 @@ impl Engine {
             let y = soft_clip(mix * self.master_gain);
             frame.iter_mut().for_each(|s| *s = y);
         }
+        let pos = if self.playing { self.tick } else { u32::MAX };
+        self.position.store(pos, Ordering::Relaxed);
     }
 
     /// Rend `loops` tours de la boucle en stéréo entrelacé, hors temps réel (export WAV, tests).

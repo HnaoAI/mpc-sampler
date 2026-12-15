@@ -14,3 +14,6 @@ pub mod synth;
 
 #[cfg(feature = "playback")]
 pub mod audio;
+
+#[cfg(feature = "gui")]
+pub mod gui;

@@ -4,6 +4,8 @@ Sampler desktop en Rust qui cherche à retrouver le son des boîtes à rythmes �
 de la fin des années 80 : conversion 12 bits non linéaire à 40 kHz, filtres à ~18 kHz,
 séquenceur 96 PPQN avec swing de 50 à 75 %.
 
+![Capture de l'application](docs/capture.png)
+
 Fiche technique et sources : voir le document « Fiche technique : son MPC60 et pile Rust » du projet.
 
 ## État
@@ -11,17 +13,32 @@ Fiche technique et sources : voir le document « Fiche technique : son MPC60 et 
 | Étape | Contenu | État |
 | --- | --- | --- |
 | 1 | Fiche son + pile technique | fait |
-| 2 | Moteur sonore : samples, couleur 12 bits, voix, horloge 96 PPQN, swing | **ce dépôt** |
-| 3 | Interface graphique (egui) : grille de pas, boucles, tempo, swing | à faire |
+| 2 | Moteur sonore : samples, couleur 12 bits, voix, horloge 96 PPQN, swing | fait |
+| 3 | Interface graphique (egui) : grille de pas, boucles, tempo, swing | fait |
 | 4 | Pads au clavier / MIDI, export WAV depuis l'interface, installeur | à faire |
 
 ## Installation
 
 1. Installer Rust : <https://rustup.rs>
-2. Linux uniquement : `sudo apt install libasound2-dev pkg-config`
+2. Linux uniquement : `sudo apt install libasound2-dev pkg-config libxkbcommon-x11-0 libgl1`
 3. Dans ce dossier : `cargo build --release`
 
-## Utilisation (ligne de commande, en attendant l'interface)
+## L'application
+
+```sh
+cargo run --release
+```
+
+La fenêtre s'ouvre avec le kit de batterie acoustique et une boucle d'exemple.
+
+- **Clic** sur une case : pose ou enlève un coup. **Clic droit** (ou Maj + clic) : accent.
+- **Espace** ou ▶ : lecture / arrêt. La case jouée est entourée en blanc.
+- **Tempo**, **Swing** (50 à 75 %), **Mesures** (1 à 4 ; en allongeant, la boucle est recopiée).
+- **Couleur MPC** : active ou coupe le son 12 bits / 40 kHz pour comparer.
+- Bouton numéroté : écouter le pad. Bouton avec le nom : charger un autre WAV sur ce pad.
+- **Ouvrir / Enregistrer la grille** (format texte ci-dessous), **Charger un kit** (dossier de WAV), **Exporter en WAV** (4 tours de boucle).
+
+## Ligne de commande
 
 ```sh
 # Écouter la boucle de démo (batterie synthétique) sur la carte son

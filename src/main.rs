@@ -19,12 +19,20 @@ use mpc_sampler::synth;
     about = "Sampler au son 12 bits / 40 kHz façon MPC fin des années 80"
 )]
 struct Cli {
+    /// Sans sous-commande, ouvre la fenêtre de l'application.
     #[command(subcommand)]
-    cmd: Cmd,
+    cmd: Option<Cmd>,
 }
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Ouvre la fenêtre (par défaut).
+    #[cfg(feature = "gui")]
+    Gui {
+        /// Dossier de samples à charger au démarrage.
+        #[arg(long)]
+        kit: Option<PathBuf>,
+    },
     /// Applique la couleur MPC à un fichier WAV.
     Process {
         input: PathBuf,
@@ -102,7 +110,16 @@ struct SongArgs {
 }
 
 fn main() -> Result<()> {
-    match Cli::parse().cmd {
+    let cmd = match Cli::parse().cmd {
+        Some(c) => c,
+        #[cfg(feature = "gui")]
+        None => Cmd::Gui { kit: None },
+        #[cfg(not(feature = "gui"))]
+        None => bail!("précisez une commande (voir --help)"),
+    };
+    match cmd {
+        #[cfg(feature = "gui")]
+        Cmd::Gui { kit } => mpc_sampler::gui::run(kit)?,
         Cmd::Process {
             input,
             output,
