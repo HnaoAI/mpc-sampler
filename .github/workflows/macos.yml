@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin, x86_64-apple-darwin
+          targets: aarch64-apple-darwin
       - uses: Swatinem/rust-cache@v2
       - name: Tests
         run: cargo test --release
@@ -33,4 +33,4 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" target/macos/*.dmg \
             --title "MPC Sampler $GITHUB_REF_NAME" \
-            --notes "Application Mac (Intel et Apple Silicon). Au premier lancement, clic droit sur l'app puis Ouvrir."
+            --notes "Application Mac Apple Silicon (M1, M2, M3…). Au premier lancement, clic droit sur l'app puis Ouvrir."

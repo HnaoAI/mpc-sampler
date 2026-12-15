@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Construit « MPC Sampler.app » (universelle Intel + Apple Silicon) et le .dmg, sur un Mac.
+# Construit « MPC Sampler.app » (Apple Silicon : M1, M2, M3…) et le .dmg, sur un Mac.
 # Usage : packaging/macos/build-dmg.sh   (depuis la racine du dépôt)
 set -euo pipefail
 
@@ -7,15 +7,12 @@ VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
 APP="target/macos/MPC Sampler.app"
 DMG="target/macos/MPC-Sampler-${VERSION}.dmg"
 
-rustup target add aarch64-apple-darwin x86_64-apple-darwin
+rustup target add aarch64-apple-darwin
 export MACOSX_DEPLOYMENT_TARGET=11.0
 cargo build --release --target aarch64-apple-darwin
-cargo build --release --target x86_64-apple-darwin
 
 rm -rf target/macos && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-lipo -create -output "$APP/Contents/MacOS/mpc-sampler" \
-  target/aarch64-apple-darwin/release/mpc-sampler \
-  target/x86_64-apple-darwin/release/mpc-sampler
+cp target/aarch64-apple-darwin/release/mpc-sampler "$APP/Contents/MacOS/mpc-sampler"
 sed "s/__VERSION__/${VERSION}/g" packaging/macos/Info.plist > "$APP/Contents/Info.plist"
 
 # Icône

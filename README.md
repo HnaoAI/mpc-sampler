@@ -77,7 +77,7 @@ La fenêtre s'ouvre avec le kit de batterie acoustique et une boucle d'exemple.
 
 ## Application Mac
 
-Le workflow GitHub « App Mac » construit à chaque envoi un `.dmg` (Intel + Apple Silicon), téléchargeable
+Le workflow GitHub « App Mac » construit à chaque envoi un `.dmg` pour Mac Apple Silicon (M1, M2, M3…), téléchargeable
 dans l'onglet **Actions** du dépôt (ou dans **Releases** pour les versions `v*`). Sur un Mac, on peut aussi
 lancer `packaging/macos/build-dmg.sh`.
 
