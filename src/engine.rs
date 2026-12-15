@@ -44,7 +44,7 @@ struct Voice {
 
 pub struct Engine {
     sample_rate: u32,
-    rx: Option<rtrb::Consumer<Command>>,
+    rx: Vec<rtrb::Consumer<Command>>,
     pads: [Option<Arc<Sample>>; NUM_PADS],
     voices: Vec<Voice>,
     voice_counter: u64,
@@ -65,7 +65,7 @@ impl Engine {
     pub fn new(sample_rate: u32) -> Self {
         Self {
             sample_rate,
-            rx: None,
+            rx: Vec::new(),
             pads: Default::default(),
             voices: Vec::with_capacity(MAX_VOICES),
             voice_counter: 0,
@@ -83,10 +83,11 @@ impl Engine {
         }
     }
 
-    /// Crée la file de commandes et renvoie le [`Controller`] associé.
+    /// Crée une file de commandes et renvoie le [`Controller`] associé. On peut en créer
+    /// plusieurs (interface, chaque entrée MIDI…), mais avant de confier le moteur au thread audio.
     pub fn controller(&mut self) -> Controller {
         let (tx, rx) = rtrb::RingBuffer::new(256);
-        self.rx = Some(rx);
+        self.rx.push(rx);
         Controller { tx }
     }
 
@@ -168,19 +169,21 @@ impl Engine {
     }
 
     fn drain_commands(&mut self) {
-        let Some(mut rx) = self.rx.take() else { return };
-        while let Ok(cmd) = rx.pop() {
-            match cmd {
-                Command::Trigger { pad, velocity } => self.trigger(pad, velocity),
-                Command::SetSample { pad, sample } => self.set_sample(pad, sample),
-                Command::SetPattern(p) => self.set_pattern(*p),
-                Command::SetTempo(b) => self.set_tempo(b),
-                Command::SetSwing(s) => self.set_swing(s),
-                Command::Play => self.play(),
-                Command::Stop => self.stop(),
+        let mut queues = std::mem::take(&mut self.rx);
+        for rx in queues.iter_mut() {
+            while let Ok(cmd) = rx.pop() {
+                match cmd {
+                    Command::Trigger { pad, velocity } => self.trigger(pad, velocity),
+                    Command::SetSample { pad, sample } => self.set_sample(pad, sample),
+                    Command::SetPattern(p) => self.set_pattern(*p),
+                    Command::SetTempo(b) => self.set_tempo(b),
+                    Command::SetSwing(s) => self.set_swing(s),
+                    Command::Play => self.play(),
+                    Command::Stop => self.stop(),
+                }
             }
         }
-        self.rx = Some(rx);
+        self.rx = queues;
     }
 
     /// Remplit `out` (entrelacé, `channels` canaux) avec le mix des voix.
@@ -306,6 +309,15 @@ mod tests {
             sample: click()
         }));
         assert!(c.send(Command::Trigger {
+            pad: 2,
+            velocity: 127
+        }));
+        let mut out = vec![0.0; 8];
+        e.process(&mut out, 2);
+        assert!(out[0] > 0.9);
+        // Une deuxième file (ex. entrée MIDI) fonctionne aussi.
+        let mut c2 = e.controller();
+        assert!(c2.send(Command::Trigger {
             pad: 2,
             velocity: 127
         }));

@@ -3,10 +3,16 @@
 //! - Clic gauche sur une case : pose ou enlève un coup.
 //! - Clic droit (ou Maj + clic) : accent.
 //! - Espace : lecture / arrêt.
+//! - Pads au clavier (positions physiques, 4 × 4 comme sur la machine) :
+//!   rangée du bas = pads 1–4, puis 5–8, 9–12, et la rangée des chiffres = 13–16.
+//! - Contrôleur MIDI : notes 36 à 51.
+//! - « ● Rec » pendant la lecture : chaque pad joué s'inscrit dans la grille, calé sur la double-croche la plus proche.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
+use std::time::Instant;
 
 use anyhow::Result;
 use eframe::egui::{self, Color32, CornerRadius, Sense, Stroke, Vec2};
@@ -14,9 +20,20 @@ use eframe::egui::{self, Color32, CornerRadius, Sense, Stroke, Vec2};
 use crate::audio::{self, AudioOutput};
 use crate::dsp::ColourParams;
 use crate::engine::{Command, Controller, Engine};
+use crate::midi::{self, MidiInputs};
 use crate::sample::{self, Sample};
 use crate::sequencer::{Pattern, NUM_PADS, STEPS_PER_BAR, TICKS_PER_STEP};
 use crate::synth;
+
+/// Touches physiques des pads 1 à 16 (rangée du bas d'abord), nommées d'après un clavier QWERTY.
+const PAD_KEYS: [egui::Key; NUM_PADS] = {
+    use egui::Key::*;
+    [Z, X, C, V, A, S, D, F, Q, W, E, R, Num1, Num2, Num3, Num4]
+};
+/// Les mêmes touches telles qu'imprimées sur un clavier AZERTY (Mac français).
+const PAD_LABELS_AZERTY: [&str; NUM_PADS] = [
+    "W", "X", "C", "V", "Q", "S", "D", "F", "A", "Z", "E", "R", "1", "2", "3", "4",
+];
 
 /// Un pad : le son d'origine (pour pouvoir recalculer la couleur) et sa version prête à jouer.
 #[derive(Default)]
@@ -40,6 +57,23 @@ pub struct App {
     colour: ColourParams,
     visible_rows: usize,
     status: String,
+    recording: bool,
+    midi_rx: Receiver<(usize, u8)>,
+    midi: MidiInputs,
+    flash: [Option<Instant>; NUM_PADS],
+}
+
+/// Cherche un dossier d'exemples : à côté du dossier courant (développement) ou dans
+/// `Contents/Resources` de l'application Mac.
+pub fn find_resource(name: &str) -> Option<PathBuf> {
+    let mut candidates = vec![PathBuf::from("examples").join(name)];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("../Resources").join(name));
+            candidates.push(dir.join("examples").join(name));
+        }
+    }
+    candidates.into_iter().find(|p| p.exists())
 }
 
 /// Ouvre la fenêtre. Charge `kit` si fourni, sinon le kit acoustique d'exemple ou, à défaut, la batterie synthétique.
@@ -53,18 +87,23 @@ pub fn run(kit: Option<PathBuf>) -> Result<()> {
     eframe::run_native(
         "MPC Sampler",
         options,
-        Box::new(move |_cc| Ok(Box::new(App::new(kit)?))),
+        Box::new(move |cc| Ok(Box::new(App::new(kit, cc.egui_ctx.clone())?))),
     )
     .map_err(|e| anyhow::anyhow!("{e}"))
 }
 
 impl App {
-    fn new(kit: Option<PathBuf>) -> Result<Self> {
+    fn new(kit: Option<PathBuf>, ctx: egui::Context) -> Result<Self> {
         let sample_rate = audio::default_sample_rate()?;
         let mut engine = Engine::new(sample_rate);
         let ctrl = engine.controller();
+        let midi_ctrls = (0..midi::port_count())
+            .map(|_| engine.controller())
+            .collect();
         let position = engine.position_handle();
         let _audio = audio::start(engine)?;
+        let (midi_tx, midi_rx) = mpsc::channel();
+        let midi = midi::connect_all(midi_ctrls, midi_tx, move || ctx.request_repaint());
         let mut app = Self {
             ctrl,
             position,
@@ -79,9 +118,12 @@ impl App {
             colour: ColourParams::default(),
             visible_rows: 8,
             status: String::new(),
+            recording: false,
+            midi_rx,
+            midi,
+            flash: [None; NUM_PADS],
         };
-        let default_kit = PathBuf::from("examples/kit-acoustique");
-        match kit.or_else(|| default_kit.is_dir().then_some(default_kit)) {
+        match kit.or_else(|| find_resource("kit-acoustique")) {
             Some(dir) => app.load_kit(&dir),
             None => {
                 for (i, (name, data)) in synth::demo_kit(44_100).into_iter().enumerate() {
@@ -90,11 +132,13 @@ impl App {
                 app.status = "Batterie synthétique chargée".into();
             }
         }
-        let demo = PathBuf::from("examples/acoustique.txt");
-        app.pattern = std::fs::read_to_string(&demo)
-            .ok()
+        app.pattern = find_resource("acoustique.txt")
+            .and_then(|p| std::fs::read_to_string(p).ok())
             .and_then(|t| Pattern::parse(&t).ok())
             .unwrap_or_else(Pattern::demo);
+        if !app.midi.names.is_empty() {
+            app.status = format!("{} · MIDI : {}", app.status, app.midi.names.join(", "));
+        }
         app.push_all();
         Ok(app)
     }
@@ -189,6 +233,23 @@ impl App {
         });
     }
 
+    /// Un pad vient d'être joué (souris, clavier ou MIDI) : allume-le et, en enregistrement, l'inscrit dans la grille.
+    fn pad_hit(&mut self, pad: usize, velocity: u8, already_sent: bool) {
+        if !already_sent {
+            self.ctrl.send(Command::Trigger { pad, velocity });
+        }
+        self.flash[pad] = Some(Instant::now());
+        self.visible_rows = self.visible_rows.max(pad + 1);
+        let pos = self.position.load(Ordering::Relaxed);
+        if self.recording && self.playing && pos != u32::MAX {
+            let steps = self.pattern.steps() as u32;
+            let step = ((pos + TICKS_PER_STEP / 2) / TICKS_PER_STEP) % steps;
+            self.pattern
+                .set(pad, step as usize, if velocity >= 120 { 127 } else { 100 });
+            self.push_pattern();
+        }
+    }
+
     fn export_wav(&mut self, path: &Path) {
         let mut engine = Engine::new(self.sample_rate);
         for (i, p) in self.pads.iter().enumerate() {
@@ -218,6 +279,23 @@ impl App {
                 .clicked()
             {
                 self.toggle_play();
+            }
+            let rec_text = egui::RichText::new("● Rec").color(if self.recording {
+                Color32::WHITE
+            } else {
+                Color32::from_rgb(220, 70, 60)
+            });
+            let rec_fill = if self.recording {
+                Color32::from_rgb(190, 40, 35)
+            } else {
+                ui.visuals().widgets.inactive.weak_bg_fill
+            };
+            if ui
+                .add_sized([70.0, 28.0], egui::Button::new(rec_text).fill(rec_fill))
+                .on_hover_text("Enregistrer dans la grille les pads joués pendant la lecture")
+                .clicked()
+            {
+                self.recording = !self.recording;
             }
             ui.separator();
             ui.label("Tempo");
@@ -354,12 +432,24 @@ impl App {
                     Vec2::new(name_w, cell),
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
+                        let lit = self.flash[pad].is_some_and(|t| t.elapsed().as_millis() < 120);
+                        let fill = if lit {
+                            Color32::from_rgb(255, 150, 40)
+                        } else {
+                            ui.visuals().widgets.inactive.weak_bg_fill
+                        };
                         if ui
-                            .add_sized([30.0, cell], egui::Button::new(format!("{}", pad + 1)))
-                            .on_hover_text("Écouter")
+                            .add_sized(
+                                [30.0, cell],
+                                egui::Button::new(format!("{}", pad + 1)).fill(fill),
+                            )
+                            .on_hover_text(format!(
+                                "Jouer (touche {})",
+                                PAD_LABELS_AZERTY.get(pad).unwrap_or(&"")
+                            ))
                             .clicked()
                         {
-                            self.ctrl.send(Command::Trigger { pad, velocity: 110 });
+                            self.pad_hit(pad, 110, false);
                         }
                         let name = if self.pads[pad].name.is_empty() {
                             "(vide)".to_string()
@@ -432,11 +522,53 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        if ctx.input(|i| i.key_pressed(egui::Key::Space)) {
-            self.toggle_play();
+        if !ctx.egui_wants_keyboard_input() {
+            let mut pressed: Vec<usize> = Vec::new();
+            let mut space = false;
+            ctx.input(|i| {
+                for ev in &i.events {
+                    if let egui::Event::Key {
+                        key,
+                        physical_key,
+                        pressed: true,
+                        repeat: false,
+                        modifiers,
+                        ..
+                    } = ev
+                    {
+                        if modifiers.command || modifiers.ctrl {
+                            continue;
+                        }
+                        if *key == egui::Key::Space {
+                            space = true;
+                        } else if let Some(pad) = PAD_KEYS
+                            .iter()
+                            .position(|k| *k == physical_key.unwrap_or(*key))
+                        {
+                            pressed.push(pad);
+                        }
+                    }
+                }
+            });
+            if space {
+                self.toggle_play();
+            }
+            for pad in pressed {
+                self.pad_hit(pad, 110, false);
+            }
+        }
+        while let Ok((pad, vel)) = self.midi_rx.try_recv() {
+            self.pad_hit(pad, vel, true);
+        }
+        if self
+            .flash
+            .iter()
+            .any(|f| f.is_some_and(|t| t.elapsed().as_millis() < 120))
+        {
+            ctx.request_repaint_after(std::time::Duration::from_millis(30));
         }
         egui::Panel::bottom("status").show(ui, |ui| {
-            ui.label(format!("{}   ·   Clic : coup   ·   Clic droit ou Maj + clic : accent   ·   Espace : lecture", self.status));
+            ui.label(format!("{}   ·   Clic : coup   ·   Clic droit : accent   ·   Espace : lecture   ·   Pads : WXCV / QSDF / AZER / 1234", self.status));
         });
         egui::CentralPanel::default().show(ui, |ui| {
             self.transport_ui(ui);
