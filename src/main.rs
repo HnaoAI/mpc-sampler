@@ -1,0 +1,191 @@
+//! Ligne de commande de l'étape 2 (l'interface graphique arrive à l'étape 3).
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use anyhow::{bail, Context, Result};
+use clap::{Args, Parser, Subcommand};
+
+use mpc_sampler::dsp::ColourParams;
+use mpc_sampler::engine::Engine;
+use mpc_sampler::sample::{self, Sample};
+use mpc_sampler::sequencer::{Pattern, NUM_PADS};
+use mpc_sampler::synth;
+
+#[derive(Parser)]
+#[command(
+    name = "mpc-sampler",
+    version,
+    about = "Sampler au son 12 bits / 40 kHz façon MPC fin des années 80"
+)]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Applique la couleur MPC à un fichier WAV.
+    Process {
+        input: PathBuf,
+        output: PathBuf,
+        #[command(flatten)]
+        colour: ColourArgs,
+    },
+    /// Rend une boucle en WAV (sans carte son).
+    Render {
+        output: PathBuf,
+        #[command(flatten)]
+        song: SongArgs,
+        /// Nombre de tours de boucle.
+        #[arg(long, default_value_t = 4)]
+        loops: u32,
+    },
+    /// Joue la boucle en temps réel sur la carte son. Entrée pour arrêter.
+    #[cfg(feature = "playback")]
+    Play {
+        #[command(flatten)]
+        song: SongArgs,
+    },
+}
+
+#[derive(Args, Clone)]
+struct ColourArgs {
+    /// Désactive la couleur MPC (son d'origine).
+    #[arg(long)]
+    clean: bool,
+    /// Saturation d'entrée, 0 à 1.
+    #[arg(long, default_value_t = 0.15)]
+    drive: f64,
+    /// Courbe non linéaire du convertisseur (0 = linéaire).
+    #[arg(long, default_value_t = 24.0)]
+    mu: f64,
+    /// Résolution simulée en bits.
+    #[arg(long, default_value_t = 12)]
+    bits: u32,
+    /// Fréquence d'échantillonnage simulée en Hz.
+    #[arg(long, default_value_t = 40_000)]
+    rate: u32,
+    /// Coupure des filtres en Hz.
+    #[arg(long, default_value_t = 18_000.0)]
+    cutoff: f64,
+}
+
+impl ColourArgs {
+    fn params(&self) -> Option<ColourParams> {
+        (!self.clean).then(|| ColourParams {
+            sample_rate: self.rate,
+            bits: self.bits.clamp(4, 16),
+            mu: self.mu,
+            drive: self.drive.clamp(0.0, 1.0),
+            cutoff_hz: self.cutoff,
+        })
+    }
+}
+
+#[derive(Args, Clone)]
+struct SongArgs {
+    /// Dossier de samples WAV : triés par nom, ils vont sur les pads 1 à 16.
+    /// Sans dossier, une batterie synthétique est utilisée (1 kick, 2 snare, 3 hat).
+    #[arg(long)]
+    kit: Option<PathBuf>,
+    /// Fichier de grille texte (voir README). Sans fichier, une boucle de démo.
+    #[arg(long)]
+    pattern: Option<PathBuf>,
+    #[arg(long, default_value_t = 90.0)]
+    bpm: f32,
+    /// Swing en %, de 50 (droit) à 75.
+    #[arg(long, default_value_t = 58.0)]
+    swing: f32,
+    #[command(flatten)]
+    colour: ColourArgs,
+}
+
+fn main() -> Result<()> {
+    match Cli::parse().cmd {
+        Cmd::Process {
+            input,
+            output,
+            colour,
+        } => {
+            let (mono, sr) = sample::read_wav_mono(&input)?;
+            let s = Sample::prepare("in", &mono, sr, sr, colour.params().as_ref());
+            sample::write_wav_mono(&output, &s.data, sr)?;
+            println!("Écrit {}", output.display());
+        }
+        Cmd::Render {
+            output,
+            song,
+            loops,
+        } => {
+            let sr = 44_100;
+            let mut engine = build_engine(&song, sr)?;
+            let audio = engine.render_loops(loops.max(1), 1.0);
+            sample::write_wav_stereo(&output, &audio, sr)?;
+            println!(
+                "Écrit {} ({} tours, {} BPM, swing {} %)",
+                output.display(),
+                loops,
+                song.bpm,
+                song.swing
+            );
+        }
+        #[cfg(feature = "playback")]
+        Cmd::Play { song } => {
+            let sr = mpc_sampler::audio::default_sample_rate()?;
+            let mut engine = build_engine(&song, sr)?;
+            engine.play();
+            let _out = mpc_sampler::audio::start(engine)?;
+            println!(
+                "Lecture à {} BPM, swing {} %. Appuyez sur Entrée pour arrêter.",
+                song.bpm, song.swing
+            );
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+        }
+    }
+    Ok(())
+}
+
+fn build_engine(song: &SongArgs, sr: u32) -> Result<Engine> {
+    let colour = song.colour.params();
+    let mut engine = Engine::new(sr);
+    let samples = match &song.kit {
+        Some(dir) => load_kit(dir, sr, colour.as_ref())?,
+        None => synth::demo_kit(44_100)
+            .into_iter()
+            .map(|(name, data)| Sample::prepare(name, &data, 44_100, sr, colour.as_ref()))
+            .collect(),
+    };
+    for (pad, s) in samples.into_iter().enumerate() {
+        println!("Pad {:>2} : {}", pad + 1, s.name);
+        engine.set_sample(pad, Arc::new(s));
+    }
+    let pattern = match &song.pattern {
+        Some(p) => Pattern::parse(
+            &std::fs::read_to_string(p).with_context(|| format!("lecture de {}", p.display()))?,
+        )?,
+        None => Pattern::demo(),
+    };
+    engine.set_tempo(song.bpm);
+    engine.set_swing(song.swing);
+    engine.set_pattern(pattern);
+    Ok(engine)
+}
+
+fn load_kit(dir: &Path, sr: u32, colour: Option<&ColourParams>) -> Result<Vec<Sample>> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .with_context(|| format!("lecture du dossier {}", dir.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("wav")))
+        .collect();
+    files.sort();
+    if files.is_empty() {
+        bail!("aucun fichier .wav dans {}", dir.display());
+    }
+    files
+        .into_iter()
+        .take(NUM_PADS)
+        .map(|f| Sample::load_wav(&f, sr, colour))
+        .collect()
+}

@@ -1,0 +1,76 @@
+# mpc-sampler
+
+Sampler desktop en Rust qui cherche à retrouver le son des boîtes à rythmes échantillonneuses
+de la fin des années 80 : conversion 12 bits non linéaire à 40 kHz, filtres à ~18 kHz,
+séquenceur 96 PPQN avec swing de 50 à 75 %.
+
+Fiche technique et sources : voir le document « Fiche technique : son MPC60 et pile Rust » du projet.
+
+## État
+
+| Étape | Contenu | État |
+| --- | --- | --- |
+| 1 | Fiche son + pile technique | fait |
+| 2 | Moteur sonore : samples, couleur 12 bits, voix, horloge 96 PPQN, swing | **ce dépôt** |
+| 3 | Interface graphique (egui) : grille de pas, boucles, tempo, swing | à faire |
+| 4 | Pads au clavier / MIDI, export WAV depuis l'interface, installeur | à faire |
+
+## Installation
+
+1. Installer Rust : <https://rustup.rs>
+2. Linux uniquement : `sudo apt install libasound2-dev pkg-config`
+3. Dans ce dossier : `cargo build --release`
+
+## Utilisation (ligne de commande, en attendant l'interface)
+
+```sh
+# Écouter la boucle de démo (batterie synthétique) sur la carte son
+cargo run --release -- play
+
+# Avec vos samples et votre grille
+cargo run --release -- play --kit ./mes-samples --pattern examples/boom-bap.txt --bpm 92 --swing 62
+
+# Comparer avec / sans la couleur MPC
+cargo run --release -- render avec.wav --pattern examples/boom-bap.txt
+cargo run --release -- render sans.wav --pattern examples/boom-bap.txt --clean
+
+# Appliquer la couleur à un seul fichier
+cargo run --release -- process mon-sample.wav mon-sample-mpc.wav --drive 0.3 --mu 24
+```
+
+Le dossier `--kit` est lu par ordre alphabétique : nommez les fichiers `01_kick.wav`, `02_snare.wav`, etc.
+Les fichiers vont sur les pads 1 à 16 dans cet ordre.
+
+### Réglages de la couleur
+
+| Option | Défaut | Effet |
+| --- | --- | --- |
+| `--rate` | 40000 | Fréquence d'échantillonnage simulée (Hz) |
+| `--bits` | 12 | Résolution simulée |
+| `--mu` | 24 | Courbe non linéaire ; 0 = linéaire. La vraie courbe n'est pas publiée : à régler à l'oreille |
+| `--drive` | 0.15 | Saturation de l'étage d'entrée |
+| `--cutoff` | 18000 | Coupure des filtres d'entrée et de sortie (Hz) |
+| `--clean` | – | Désactive tout le traitement |
+
+### Format de grille
+
+Une ligne par piste : le numéro de pad (1 à 16), puis un caractère par double-croche.
+`x` = coup, `X` = accent, `.` = silence ; espaces et `|` ignorés, `#` = commentaire.
+16 pas = 1 mesure ; la boucle fait autant de mesures que la ligne la plus longue.
+
+```text
+1  x . . . . . . x . . x . . . . .
+2  . . . . X . . . . . . . X . . x
+3  x . x x x . x . x . x x x . x .
+```
+
+## Architecture
+
+- `src/dsp.rs` : saturation, rééchantillonnage sinc fenêtré (filtres intégrés), quantification loi µ.
+  La couleur est calculée une fois au chargement de chaque sample.
+- `src/sequencer.rs` : horloge 96 PPQN, swing (seule la 2e double-croche de chaque croche est retardée), grille.
+- `src/engine.rs` : 16 pads, 16 voix avec vol de la plus ancienne, transport. Les commandes arrivent par une
+  file sans verrou (`rtrb`) pour ne jamais bloquer le thread audio.
+- `src/audio.rs` : sortie cpal (feature `playback`, active par défaut).
+
+Tests : `cargo test`.

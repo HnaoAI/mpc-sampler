@@ -1,0 +1,5 @@
+# Boucle boom-bap, 2 mesures. x = coup, X = accent, . = silence
+# pad  |1 . . . 2 . . . 3 . . . 4 . . . |1 . . . 2 . . . 3 . . . 4 . . . |
+1       x . . . . . . x . . x . . . . . | x . . . . . . x . . . . . x . .
+2       . . . . X . . . . . . . X . . x | . . . . X . . . . . . . X . . .
+3       x . x x x . x . x . x x x . x . | x . x . x . x x x . x . x . x x
