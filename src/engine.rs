@@ -7,13 +7,71 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
+use crate::fx::{Delay, DelayDivision, FilterType, Reverb, Svf};
 use crate::sample::Sample;
 use crate::sequencer::{samples_per_tick, Event, Pattern, NUM_PADS, SWING_MAX, SWING_MIN};
 
 /// Polyphonie de la machine d'origine.
 pub const MAX_VOICES: usize = 16;
 
+/// Réglages de mixage d'un pad.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PadParams {
+    /// 0 à 2 (1 = niveau d'origine).
+    pub volume: f32,
+    /// -1 (gauche) à 1 (droite).
+    pub pan: f32,
+    pub filter: FilterType,
+    pub cutoff_hz: f32,
+    /// 0 à 1.
+    pub resonance: f32,
+    /// Envois vers la réverbération et le delay, 0 à 1.
+    pub reverb_send: f32,
+    pub delay_send: f32,
+}
+
+impl Default for PadParams {
+    fn default() -> Self {
+        Self {
+            volume: 1.0,
+            pan: 0.0,
+            filter: FilterType::Off,
+            cutoff_hz: 2_000.0,
+            resonance: 0.2,
+            reverb_send: 0.0,
+            delay_send: 0.0,
+        }
+    }
+}
+
+/// Réglages des effets globaux.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FxParams {
+    pub reverb_size: f32,
+    pub reverb_damp: f32,
+    /// Niveau de retour de la réverbération, 0 à 1.
+    pub reverb_level: f32,
+    pub delay_division: DelayDivision,
+    pub delay_feedback: f32,
+    pub delay_level: f32,
+}
+
+impl Default for FxParams {
+    fn default() -> Self {
+        Self {
+            reverb_size: 0.6,
+            reverb_damp: 0.5,
+            reverb_level: 0.8,
+            delay_division: DelayDivision::DottedEighth,
+            delay_feedback: 0.35,
+            delay_level: 0.6,
+        }
+    }
+}
+
 pub enum Command {
+    SetPadParams { pad: usize, params: PadParams },
+    SetFx(FxParams),
     Trigger { pad: usize, velocity: u8 },
     SetSample { pad: usize, sample: Arc<Sample> },
     SetPattern(Box<Pattern>),
@@ -36,6 +94,7 @@ impl Controller {
 }
 
 struct Voice {
+    pad: usize,
     sample: Arc<Sample>,
     pos: usize,
     gain: f32,
@@ -58,6 +117,11 @@ pub struct Engine {
     tick_frac: f64,
     tick_pending: bool,
     position: Arc<AtomicU32>,
+    pad_params: [PadParams; NUM_PADS],
+    filters: [Svf; NUM_PADS],
+    fx: FxParams,
+    reverb: Reverb,
+    delay: Delay,
     pub master_gain: f32,
 }
 
@@ -79,6 +143,11 @@ impl Engine {
             tick_frac: 0.0,
             tick_pending: true,
             position: Arc::new(AtomicU32::new(u32::MAX)),
+            pad_params: [PadParams::default(); NUM_PADS],
+            filters: [Svf::default(); NUM_PADS],
+            fx: FxParams::default(),
+            reverb: Reverb::new(sample_rate),
+            delay: Delay::new(sample_rate),
             master_gain: 0.7,
         }
     }
@@ -114,6 +183,22 @@ impl Engine {
         self.rebuild_events();
     }
 
+    pub fn set_pad_params(&mut self, pad: usize, params: PadParams) {
+        if pad < NUM_PADS {
+            self.pad_params[pad] = params;
+            self.filters[pad].set(
+                params.filter,
+                params.cutoff_hz,
+                params.resonance,
+                self.sample_rate,
+            );
+        }
+    }
+
+    pub fn set_fx(&mut self, fx: FxParams) {
+        self.fx = fx;
+    }
+
     pub fn set_tempo(&mut self, bpm: f32) {
         self.bpm = bpm.clamp(30.0, 300.0);
     }
@@ -129,6 +214,7 @@ impl Engine {
 
     pub fn stop(&mut self) {
         self.playing = false;
+        self.voices.retain(|v| !v.sample.looping);
         self.tick = 0;
         self.tick_frac = 0.0;
         self.tick_pending = true;
@@ -147,11 +233,16 @@ impl Engine {
         let gain = velocity.min(127) as f32 / 127.0;
         self.voice_counter += 1;
         let voice = Voice {
+            pad,
+            pos: sample.start,
             sample,
-            pos: 0,
             gain,
             age: self.voice_counter,
         };
+        if voice.sample.looping {
+            // Un son en boucle ne se superpose pas à lui-même : le nouveau coup remplace l'ancien.
+            self.voices.retain(|v| v.pad != pad);
+        }
         if self.voices.len() < MAX_VOICES {
             self.voices.push(voice);
         } else if let Some(oldest) = self.voices.iter_mut().min_by_key(|v| v.age) {
@@ -175,6 +266,8 @@ impl Engine {
                 match cmd {
                     Command::Trigger { pad, velocity } => self.trigger(pad, velocity),
                     Command::SetSample { pad, sample } => self.set_sample(pad, sample),
+                    Command::SetPadParams { pad, params } => self.set_pad_params(pad, params),
+                    Command::SetFx(fx) => self.set_fx(fx),
                     Command::SetPattern(p) => self.set_pattern(*p),
                     Command::SetTempo(b) => self.set_tempo(b),
                     Command::SetSwing(s) => self.set_swing(s),
@@ -192,6 +285,8 @@ impl Engine {
         let channels = channels.max(1);
         let spt = samples_per_tick(self.sample_rate, self.bpm);
         let loop_len = self.pattern.length_ticks().max(1);
+        let delay_samples = (self.fx.delay_division.beats() as f64 * 60.0 / self.bpm as f64
+            * self.sample_rate as f64) as usize;
         for frame in out.chunks_mut(channels) {
             if self.playing {
                 if self.tick_pending {
@@ -214,14 +309,59 @@ impl Engine {
                     self.tick_pending = true;
                 }
             }
-            let mut mix = 0.0f32;
+            let mut bus = [0.0f32; NUM_PADS];
             for v in self.voices.iter_mut() {
-                mix += v.sample.data[v.pos] * v.gain;
+                let s = &v.sample;
+                // Micro-fondus (1 ms) aux bords d'une zone coupée, pour éviter les clics.
+                let env = if s.looping {
+                    1.0
+                } else {
+                    let fade = (self.sample_rate / 1000).max(1) as f32;
+                    let from_start = if s.start > 0 {
+                        (v.pos - s.start) as f32 / fade
+                    } else {
+                        1.0
+                    };
+                    let to_end = if s.end < s.data.len() {
+                        (s.end - v.pos) as f32 / fade
+                    } else {
+                        1.0
+                    };
+                    from_start.min(to_end).min(1.0)
+                };
+                bus[v.pad] += s.data[v.pos] * v.gain * env;
                 v.pos += 1;
+                if v.pos >= s.end && s.looping {
+                    v.pos = s.start;
+                }
             }
-            self.voices.retain(|v| v.pos < v.sample.data.len());
-            let y = soft_clip(mix * self.master_gain);
-            frame.iter_mut().for_each(|s| *s = y);
+            self.voices.retain(|v| v.pos < v.sample.end);
+            let (mut l, mut r, mut rev_in, mut del_in) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+            for (pad, &x) in bus.iter().enumerate() {
+                let p = &self.pad_params[pad];
+                let y = self.filters[pad].process(x) * p.volume;
+                l += y * (1.0 - p.pan).min(1.0);
+                r += y * (1.0 + p.pan).min(1.0);
+                rev_in += y * p.reverb_send;
+                del_in += y * p.delay_send;
+            }
+            let fx = self.fx;
+            let (rl, rr) = self.reverb.process(rev_in, fx.reverb_size, fx.reverb_damp);
+            let (dl, dr) = self.delay.process(del_in, delay_samples, fx.delay_feedback);
+            l += rl * fx.reverb_level + dl * fx.delay_level;
+            r += rr * fx.reverb_level + dr * fx.delay_level;
+            let (yl, yr) = (
+                soft_clip(l * self.master_gain),
+                soft_clip(r * self.master_gain),
+            );
+            match frame.len() {
+                1 => frame[0] = 0.5 * (yl + yr),
+                _ => {
+                    frame[0] = yl;
+                    frame[1] = yr;
+                    frame[2..].iter_mut().for_each(|s| *s = 0.0);
+                }
+            }
         }
         let pos = if self.playing { self.tick } else { u32::MAX };
         self.position.store(pos, Ordering::Relaxed);
@@ -259,10 +399,7 @@ mod tests {
     use super::*;
 
     fn click() -> Arc<Sample> {
-        Arc::new(Sample {
-            name: "click".into(),
-            data: vec![1.0, 0.0, 0.0, 0.0],
-        })
+        Arc::new(Sample::new("click", vec![1.0, 0.0, 0.0, 0.0]))
     }
 
     fn onsets(buf: &[f32]) -> Vec<usize> {
@@ -327,6 +464,26 @@ mod tests {
     }
 
     #[test]
+    fn region_and_loop_playback() {
+        let mut e = Engine::new(1000);
+        e.master_gain = 1.0;
+        let data: Vec<f32> = (0..10).map(|i| i as f32 / 20.0).collect();
+        let full = Sample::new("ramp", data);
+        e.set_sample(0, Arc::new(full.with_region(2, 5, true)));
+        e.trigger(0, 127);
+        let mut out = vec![0.0; 8];
+        e.process(&mut out, 1);
+        let idx: Vec<i32> = out.iter().map(|x| (x * 20.0).round() as i32).collect();
+        assert_eq!(idx, vec![2, 3, 4, 2, 3, 4, 2, 3]);
+        // Un nouveau coup remplace la boucle en cours au lieu de s'y ajouter.
+        e.trigger(0, 127);
+        assert_eq!(e.voices.len(), 1);
+        // L'arrêt du transport coupe les boucles.
+        e.stop();
+        assert!(e.voices.is_empty());
+    }
+
+    #[test]
     fn soft_clip_never_exceeds_full_scale() {
         assert_eq!(soft_clip(0.5), 0.5);
         assert!(soft_clip(3.0) <= 1.0 && soft_clip(3.0) > 0.99);
@@ -337,13 +494,7 @@ mod tests {
     #[test]
     fn polyphony_is_capped() {
         let mut e = Engine::new(9600);
-        e.set_sample(
-            0,
-            Arc::new(Sample {
-                name: "long".into(),
-                data: vec![0.01; 1000],
-            }),
-        );
+        e.set_sample(0, Arc::new(Sample::new("long", vec![0.01; 1000])));
         for _ in 0..40 {
             e.trigger(0, 100);
         }

@@ -9,6 +9,7 @@
 pub mod dsp;
 pub mod engine;
 pub mod formats;
+pub mod fx;
 pub mod sample;
 pub mod sequencer;
 pub mod synth;
@@ -21,3 +22,6 @@ pub mod gui;
 
 #[cfg(feature = "gui")]
 pub mod midi;
+
+#[cfg(feature = "gui")]
+pub mod recorder;

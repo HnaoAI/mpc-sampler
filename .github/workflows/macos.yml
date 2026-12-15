@@ -1,0 +1,33 @@
+name: App Mac
+
+on:
+  push:
+    branches: [main, "etape-*"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  dmg:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Tests
+        run: cargo test --release
+      - name: Application et .dmg
+        run: packaging/macos/build-dmg.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MPC-Sampler-mac
+          path: target/macos/*.dmg
+      - name: Publier la version (tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" target/macos/*.dmg --title "MPC Sampler $GITHUB_REF_NAME" --notes "Application Mac (Intel et Apple Silicon). Au premier lancement : clic droit sur l'app, puis Ouvrir."

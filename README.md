@@ -41,6 +41,30 @@ La fenêtre s'ouvre avec le kit de batterie acoustique et une boucle d'exemple.
 - **● Rec** pendant la lecture : les pads joués s'inscrivent dans la grille, calés sur la double-croche la plus proche.
 - **Ouvrir / Enregistrer la grille** (format texte ci-dessous), **Charger un kit** (dossier de sons), **Exporter** la boucle (4 tours) en WAV, AIFF, FLAC ou MP3 320 kb/s.
 - Sons acceptés : WAV, AIFF, MP3, FLAC, OGG, M4A/AAC.
+- Cliquez sur le **nom d'un pad** pour l'ouvrir dans l'éditeur en bas de la fenêtre :
+  - **〰 Sample** : forme d'onde, marqueurs DÉBUT (vert) et FIN (rouge) à glisser, mode **Boucle**,
+    **découpage** de la zone en 2, 4, 8 ou 16 tranches égales ou **aux attaques** (une tranche par coup) ;
+    les tranches vont sur le pad choisi et les suivants.
+  - **🎚 Filtre & mix** : volume, panoramique, filtre passe-bas / passe-haut / passe-bande avec résonance,
+    envois vers la réverbération et le delay.
+  - **✨ Effets** : réverbération (taille, amortissement, niveau) et delay ping-pong calé sur le tempo.
+  - **🎙 Enregistrer** : enregistre une entrée audio sur le pad, avec départ automatique au-dessus d'un seuil.
+
+### Enregistrer le son du Mac (navigateur, lecteur…)
+
+1. Installez [BlackHole 2ch](https://github.com/ExistentialAudio/BlackHole) (gratuit).
+2. Ouvrez **Configuration audio et MIDI**, cliquez sur **+** › **Créer un périphérique à sorties multiples**,
+   cochez vos haut-parleurs (ou casque) et **BlackHole 2ch**.
+3. Choisissez ce périphérique comme sortie du Mac (menu Son).
+4. Dans l'onglet 🎙 de l'app, choisissez **BlackHole 2ch** comme entrée.
+
+## Application Mac
+
+Le workflow GitHub « App Mac » construit à chaque envoi un `.dmg` (Intel + Apple Silicon), téléchargeable
+dans l'onglet **Actions** du dépôt (ou dans **Releases** pour les versions `v*`). Sur un Mac, on peut aussi
+lancer `packaging/macos/build-dmg.sh`.
+
+L'app n'est pas signée par Apple : au premier lancement, faites **clic droit › Ouvrir**, puis **Ouvrir**.
 
 ## Ligne de commande
 

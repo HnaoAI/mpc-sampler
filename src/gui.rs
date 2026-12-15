@@ -19,9 +19,11 @@ use eframe::egui::{self, Color32, CornerRadius, Sense, Stroke, Vec2};
 
 use crate::audio::{self, AudioOutput};
 use crate::dsp::ColourParams;
-use crate::engine::{Command, Controller, Engine};
+use crate::engine::{Command, Controller, Engine, FxParams, PadParams};
 use crate::formats::{self, ExportFormat};
+use crate::fx::{DelayDivision, FilterType};
 use crate::midi::{self, MidiInputs};
+use crate::recorder::{self, Recording};
 use crate::sample::{self, Sample};
 use crate::sequencer::{Pattern, NUM_PADS, STEPS_PER_BAR, TICKS_PER_STEP};
 use crate::synth;
@@ -37,11 +39,43 @@ const PAD_LABELS_AZERTY: [&str; NUM_PADS] = [
 ];
 
 /// Un pad : le son d'origine (pour pouvoir recalculer la couleur) et sa version prête à jouer.
+/// Un pad : le son d'origine (pour recalculer la couleur), le son préparé entier, la zone jouée
+/// et les réglages de mixage.
 #[derive(Default)]
 struct Pad {
     name: String,
-    source: Option<(Vec<f32>, u32)>,
+    source: Option<Arc<(Vec<f32>, u32)>>,
+    full: Option<Arc<Sample>>,
     prepared: Option<Arc<Sample>>,
+    start: usize,
+    end: usize,
+    looping: bool,
+    params: PadParams,
+    /// Résumé de la forme d'onde (min, max) en 1024 colonnes, pour l'affichage.
+    peaks: Vec<(f32, f32)>,
+}
+
+const PEAK_COLUMNS: usize = 1024;
+
+fn compute_peaks(data: &[f32]) -> Vec<(f32, f32)> {
+    if data.is_empty() {
+        return Vec::new();
+    }
+    let per = data.len().div_ceil(PEAK_COLUMNS).max(1);
+    data.chunks(per)
+        .map(|c| {
+            c.iter()
+                .fold((0.0f32, 0.0f32), |(lo, hi), &x| (lo.min(x), hi.max(x)))
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Sample,
+    Mix,
+    Effects,
+    Record,
 }
 
 pub struct App {
@@ -62,6 +96,14 @@ pub struct App {
     midi_rx: Receiver<(usize, u8)>,
     midi: MidiInputs,
     flash: [Option<Instant>; NUM_PADS],
+    selected: usize,
+    tab: Tab,
+    fx: FxParams,
+    onset_sensitivity: f32,
+    rec_inputs: Vec<String>,
+    rec_input: usize,
+    rec_threshold: f32,
+    rec: Option<Recording>,
 }
 
 /// Cherche un dossier d'exemples : à côté du dossier courant (développement) ou dans
@@ -81,7 +123,7 @@ pub fn find_resource(name: &str) -> Option<PathBuf> {
 pub fn run(kit: Option<PathBuf>) -> Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1180.0, 640.0])
+            .with_inner_size([1220.0, 900.0])
             .with_title("MPC Sampler"),
         ..Default::default()
     };
@@ -123,6 +165,14 @@ impl App {
             midi_rx,
             midi,
             flash: [None; NUM_PADS],
+            selected: 0,
+            tab: Tab::Sample,
+            fx: FxParams::default(),
+            onset_sensitivity: 0.5,
+            rec_inputs: Vec::new(),
+            rec_input: 0,
+            rec_threshold: 0.05,
+            rec: None,
         };
         match kit.or_else(|| find_resource("kit-acoustique")) {
             Some(dir) => app.load_kit(&dir),
@@ -148,24 +198,83 @@ impl App {
         self.colour_on.then_some(self.colour)
     }
 
+    /// Place un nouveau son sur un pad (zone = son entier, réglages de mixage conservés).
     fn set_source(&mut self, pad: usize, name: String, mono: Vec<f32>, sr: u32) {
-        let prepared = Arc::new(Sample::prepare(
+        let full = Arc::new(Sample::prepare(
             &name,
             &mono,
             sr,
             self.sample_rate,
             self.colour_params().as_ref(),
         ));
-        self.ctrl.send(Command::SetSample {
-            pad,
-            sample: prepared.clone(),
-        });
-        self.pads[pad] = Pad {
-            name,
-            source: Some((mono, sr)),
-            prepared: Some(prepared),
-        };
+        let p = &mut self.pads[pad];
+        p.name = name;
+        p.source = Some(Arc::new((mono, sr)));
+        p.start = 0;
+        p.end = full.data.len();
+        p.looping = false;
+        p.peaks = compute_peaks(&full.data);
+        p.full = Some(full);
+        self.apply_region(pad);
         self.visible_rows = self.visible_rows.max(pad + 1);
+    }
+
+    /// Envoie au moteur le son du pad avec sa zone de lecture et sa boucle.
+    fn apply_region(&mut self, pad: usize) {
+        let p = &mut self.pads[pad];
+        if let Some(full) = &p.full {
+            let mut s = full.with_region(p.start, p.end, p.looping);
+            s.name = p.name.clone();
+            let s = Arc::new(s);
+            p.prepared = Some(s.clone());
+            self.ctrl.send(Command::SetSample { pad, sample: s });
+        }
+    }
+
+    fn apply_params(&mut self, pad: usize) {
+        self.ctrl.send(Command::SetPadParams {
+            pad,
+            params: self.pads[pad].params,
+        });
+    }
+
+    /// Découpe le son du pad sélectionné aux positions `cuts` (relatives à la zone jouée) :
+    /// chaque tranche va sur un pad, en partant du pad sélectionné.
+    fn chop(&mut self, cuts: Vec<usize>) {
+        let pad = self.selected;
+        let (Some(full), Some(source)) =
+            (self.pads[pad].full.clone(), self.pads[pad].source.clone())
+        else {
+            return;
+        };
+        let (start, end) = (self.pads[pad].start, self.pads[pad].end);
+        let base = self.pads[pad].name.clone();
+        let mut bounds: Vec<usize> = cuts
+            .into_iter()
+            .map(|c| start + c)
+            .filter(|&c| c < end)
+            .collect();
+        bounds.push(end);
+        let n = (bounds.len() - 1).min(NUM_PADS - pad);
+        for i in 0..n {
+            let target = pad + i;
+            let peaks = self.pads[pad].peaks.clone();
+            let t = &mut self.pads[target];
+            t.name = format!("{base} {}", i + 1);
+            t.source = Some(source.clone());
+            t.full = Some(full.clone());
+            t.peaks = peaks;
+            t.start = bounds[i];
+            t.end = bounds[i + 1];
+            t.looping = false;
+            self.apply_region(target);
+        }
+        self.visible_rows = self.visible_rows.max(pad + n);
+        self.status = format!(
+            "{n} tranches placées sur les pads {} à {}",
+            pad + 1,
+            pad + n
+        );
     }
 
     fn load_file(&mut self, pad: usize, path: &Path) {
@@ -210,11 +319,31 @@ impl App {
 
     /// Recalcule tous les sons (après changement de la couleur).
     fn reprepare_all(&mut self) {
+        // Les tranches d'un même son partagent la source : on ne la traite qu'une fois.
+        type SourceKey = *const (Vec<f32>, u32);
+        let mut done: Vec<(SourceKey, Arc<Sample>)> = Vec::new();
         for pad in 0..NUM_PADS {
-            if let Some((mono, sr)) = self.pads[pad].source.take() {
-                let name = std::mem::take(&mut self.pads[pad].name);
-                self.set_source(pad, name, mono, sr);
-            }
+            let Some(src) = self.pads[pad].source.clone() else {
+                continue;
+            };
+            let key = Arc::as_ptr(&src);
+            let full = match done.iter().find(|(k, _)| *k == key) {
+                Some((_, f)) => f.clone(),
+                None => {
+                    let f = Arc::new(Sample::prepare(
+                        &self.pads[pad].name,
+                        &src.0,
+                        src.1,
+                        self.sample_rate,
+                        self.colour_params().as_ref(),
+                    ));
+                    done.push((key, f.clone()));
+                    f
+                }
+            };
+            self.pads[pad].peaks = compute_peaks(&full.data);
+            self.pads[pad].full = Some(full);
+            self.apply_region(pad);
         }
     }
 
@@ -261,7 +390,9 @@ impl App {
             if let Some(s) = &p.prepared {
                 engine.set_sample(i, s.clone());
             }
+            engine.set_pad_params(i, p.params);
         }
+        engine.set_fx(self.fx);
         engine.set_tempo(self.bpm);
         engine.set_swing(self.swing);
         engine.set_pattern(self.pattern.clone());
@@ -406,6 +537,420 @@ impl App {
         });
     }
 
+    fn editor_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            for (t, label) in [
+                (Tab::Sample, "〰 Sample"),
+                (Tab::Mix, "🎚 Filtre & mix"),
+                (Tab::Effects, "✨ Effets"),
+                (Tab::Record, "🎙 Enregistrer"),
+            ] {
+                ui.selectable_value(&mut self.tab, t, label);
+            }
+            ui.separator();
+            let pad = self.selected;
+            let name = if self.pads[pad].name.is_empty() {
+                "(vide)"
+            } else {
+                &self.pads[pad].name
+            };
+            ui.strong(format!("Pad {} : {}", pad + 1, name));
+        });
+        ui.separator();
+        match self.tab {
+            Tab::Sample => self.sample_tab(ui),
+            Tab::Mix => self.mix_tab(ui),
+            Tab::Effects => self.fx_tab(ui),
+            Tab::Record => self.record_tab(ui),
+        }
+    }
+
+    fn sample_tab(&mut self, ui: &mut egui::Ui) {
+        let pad = self.selected;
+        ui.horizontal(|ui| {
+            if ui.button("📂 Charger un son").clicked() {
+                if let Some(p) = rfd::FileDialog::new()
+                    .add_filter("Audio", formats::READ_EXTENSIONS)
+                    .pick_file()
+                {
+                    self.load_file(pad, &p);
+                }
+            }
+            if ui.button("▶ Écouter").clicked() {
+                self.pad_hit(pad, 110, false);
+            }
+            let mut looping = self.pads[pad].looping;
+            if ui
+                .checkbox(&mut looping, "Boucle")
+                .on_hover_text(
+                    "Rejoue la zone en boucle jusqu'au coup suivant sur ce pad ou à l'arrêt",
+                )
+                .changed()
+            {
+                self.pads[pad].looping = looping;
+                self.apply_region(pad);
+            }
+            if ui.button("↺ Son entier").clicked() {
+                if let Some(full) = &self.pads[pad].full {
+                    self.pads[pad].end = full.data.len();
+                    self.pads[pad].start = 0;
+                    self.apply_region(pad);
+                }
+            }
+            let sr = self.sample_rate as f32;
+            let p = &self.pads[pad];
+            if p.full.is_some() {
+                ui.label(format!(
+                    "Début {:.3} s · Fin {:.3} s · Durée {:.3} s",
+                    p.start as f32 / sr,
+                    p.end as f32 / sr,
+                    (p.end - p.start) as f32 / sr
+                ));
+            }
+        });
+        self.waveform_ui(ui);
+        ui.horizontal(|ui| {
+            ui.label("Découper la zone en :");
+            for n in [2usize, 4, 8, 16] {
+                if ui
+                    .button(format!("{n}"))
+                    .on_hover_text(format!(
+                        "{n} tranches égales sur les pads {} et suivants",
+                        pad + 1
+                    ))
+                    .clicked()
+                {
+                    let len = self.pads[pad].end - self.pads[pad].start;
+                    self.chop((0..n).map(|i| i * len / n).collect());
+                }
+            }
+            ui.separator();
+            if ui
+                .button("✂ Aux attaques")
+                .on_hover_text("Une tranche par coup détecté")
+                .clicked()
+            {
+                if let Some(full) = &self.pads[pad].full {
+                    let (a, b) = (self.pads[pad].start, self.pads[pad].end);
+                    let cuts = sample::detect_onsets(
+                        &full.data[a..b],
+                        self.sample_rate,
+                        self.onset_sensitivity,
+                    );
+                    self.chop(cuts);
+                }
+            }
+            ui.add(egui::Slider::new(&mut self.onset_sensitivity, 0.0..=1.0).text("sensibilité"));
+        });
+    }
+
+    fn waveform_ui(&mut self, ui: &mut egui::Ui) {
+        let pad = self.selected;
+        let height = (ui.available_height() - 40.0).clamp(80.0, 260.0);
+        let (rect, resp) = ui.allocate_exact_size(
+            Vec2::new(ui.available_width(), height),
+            Sense::click_and_drag(),
+        );
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, CornerRadius::same(4), Color32::from_gray(22));
+        let Some(full) = self.pads[pad].full.clone() else {
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "Pad vide : chargez ou enregistrez un son",
+                egui::FontId::proportional(14.0),
+                Color32::GRAY,
+            );
+            return;
+        };
+        let len = full.data.len().max(1);
+        let x_of = |i: usize| rect.left() + rect.width() * i as f32 / len as f32;
+        let i_of =
+            |x: f32| (((x - rect.left()) / rect.width()).clamp(0.0, 1.0) * len as f32) as usize;
+        let (start, end) = (self.pads[pad].start, self.pads[pad].end);
+        // Forme d'onde
+        let peaks = &self.pads[pad].peaks;
+        let mid = rect.center().y;
+        let amp = rect.height() * 0.46;
+        let cols = rect.width().max(1.0) as usize;
+        for c in 0..cols {
+            let a = c * peaks.len() / cols;
+            let b = ((c + 1) * peaks.len() / cols).max(a + 1).min(peaks.len());
+            let (lo, hi) = peaks[a..b]
+                .iter()
+                .fold((0.0f32, 0.0f32), |(l, h), &(pl, ph)| (l.min(pl), h.max(ph)));
+            let x = rect.left() + c as f32 + 0.5;
+            let i = c * len / cols;
+            let col = if i >= start && i < end {
+                Color32::from_rgb(255, 150, 40)
+            } else {
+                Color32::from_gray(90)
+            };
+            painter.line_segment(
+                [egui::pos2(x, mid - hi * amp), egui::pos2(x, mid - lo * amp)],
+                Stroke::new(1.0, col),
+            );
+        }
+        painter.hline(
+            rect.x_range(),
+            mid,
+            Stroke::new(1.0, Color32::from_gray(45)),
+        );
+        // Zones hors lecture assombries, marqueurs
+        let (xs, xe) = (x_of(start), x_of(end));
+        painter.rect_filled(
+            egui::Rect::from_x_y_ranges(rect.left()..=xs, rect.y_range()),
+            0.0,
+            Color32::from_black_alpha(110),
+        );
+        painter.rect_filled(
+            egui::Rect::from_x_y_ranges(xe..=rect.right(), rect.y_range()),
+            0.0,
+            Color32::from_black_alpha(110),
+        );
+        let green = Color32::from_rgb(80, 220, 120);
+        let red = Color32::from_rgb(240, 80, 70);
+        painter.vline(xs, rect.y_range(), Stroke::new(2.0, green));
+        painter.vline(xe, rect.y_range(), Stroke::new(2.0, red));
+        painter.text(
+            egui::pos2(xs + 4.0, rect.top() + 4.0),
+            egui::Align2::LEFT_TOP,
+            "DÉBUT",
+            egui::FontId::proportional(11.0),
+            green,
+        );
+        painter.text(
+            egui::pos2(xe - 4.0, rect.top() + 4.0),
+            egui::Align2::RIGHT_TOP,
+            if self.pads[pad].looping {
+                "FIN ⟲"
+            } else {
+                "FIN"
+            },
+            egui::FontId::proportional(11.0),
+            red,
+        );
+        // Glisser : déplace le marqueur le plus proche du pointeur.
+        if let Some(pos) = resp.interact_pointer_pos() {
+            if resp.dragged() || resp.clicked() {
+                let i = i_of(pos.x);
+                let min_len = (self.sample_rate as usize / 200).max(1); // 5 ms minimum
+                let p = &mut self.pads[pad];
+                if (pos.x - xs).abs() <= (pos.x - xe).abs() {
+                    p.start = i.min(p.end.saturating_sub(min_len));
+                } else {
+                    p.end = i.clamp(p.start + min_len, len);
+                }
+                self.apply_region(pad);
+            }
+        }
+        resp.on_hover_text(
+            "Glissez pour déplacer le marqueur DÉBUT (vert) ou FIN (rouge) le plus proche",
+        );
+    }
+
+    fn mix_tab(&mut self, ui: &mut egui::Ui) {
+        let pad = self.selected;
+        let mut p = self.pads[pad].params;
+        egui::Grid::new("mix")
+            .num_columns(2)
+            .spacing([16.0, 8.0])
+            .show(ui, |ui| {
+                ui.label("Volume");
+                ui.add(
+                    egui::Slider::new(&mut p.volume, 0.0..=2.0).custom_formatter(|v, _| {
+                        format!("{:+.1} dB", 20.0 * (v.max(1e-4)).log10())
+                    }),
+                );
+                ui.end_row();
+                ui.label("Panoramique");
+                ui.add(
+                    egui::Slider::new(&mut p.pan, -1.0..=1.0).custom_formatter(|v, _| {
+                        if v.abs() < 0.01 {
+                            "centre".into()
+                        } else if v < 0.0 {
+                            format!("G {:.0}", -v * 100.0)
+                        } else {
+                            format!("D {:.0}", v * 100.0)
+                        }
+                    }),
+                );
+                ui.end_row();
+                ui.label("Filtre");
+                ui.horizontal(|ui| {
+                    for f in FilterType::ALL {
+                        ui.selectable_value(&mut p.filter, f, f.label());
+                    }
+                });
+                ui.end_row();
+                ui.label("Fréquence");
+                ui.add_enabled(
+                    p.filter != FilterType::Off,
+                    egui::Slider::new(&mut p.cutoff_hz, 20.0..=20_000.0)
+                        .logarithmic(true)
+                        .suffix(" Hz"),
+                );
+                ui.end_row();
+                ui.label("Résonance");
+                ui.add_enabled(
+                    p.filter != FilterType::Off,
+                    egui::Slider::new(&mut p.resonance, 0.0..=1.0),
+                );
+                ui.end_row();
+                ui.label("Envoi réverbération");
+                ui.add(egui::Slider::new(&mut p.reverb_send, 0.0..=1.0));
+                ui.end_row();
+                ui.label("Envoi delay");
+                ui.add(egui::Slider::new(&mut p.delay_send, 0.0..=1.0));
+                ui.end_row();
+            });
+        if p != self.pads[pad].params {
+            self.pads[pad].params = p;
+            self.apply_params(pad);
+        }
+    }
+
+    fn fx_tab(&mut self, ui: &mut egui::Ui) {
+        let mut fx = self.fx;
+        ui.columns(2, |cols| {
+            cols[0].heading("Réverbération");
+            egui::Grid::new("rev")
+                .num_columns(2)
+                .show(&mut cols[0], |ui| {
+                    ui.label("Taille");
+                    ui.add(egui::Slider::new(&mut fx.reverb_size, 0.0..=1.0));
+                    ui.end_row();
+                    ui.label("Amortissement");
+                    ui.add(egui::Slider::new(&mut fx.reverb_damp, 0.0..=1.0));
+                    ui.end_row();
+                    ui.label("Niveau");
+                    ui.add(egui::Slider::new(&mut fx.reverb_level, 0.0..=1.0));
+                    ui.end_row();
+                });
+            cols[1].heading("Delay (calé sur le tempo)");
+            egui::Grid::new("del")
+                .num_columns(2)
+                .show(&mut cols[1], |ui| {
+                    ui.label("Durée");
+                    ui.horizontal(|ui| {
+                        for d in DelayDivision::ALL {
+                            ui.selectable_value(&mut fx.delay_division, d, d.label());
+                        }
+                    });
+                    ui.end_row();
+                    ui.label("Répétitions");
+                    ui.add(egui::Slider::new(&mut fx.delay_feedback, 0.0..=0.9));
+                    ui.end_row();
+                    ui.label("Niveau");
+                    ui.add(egui::Slider::new(&mut fx.delay_level, 0.0..=1.0));
+                    ui.end_row();
+                });
+        });
+        ui.label(egui::RichText::new("Chaque pad envoie plus ou moins de son vers ces effets : réglez-le dans l'onglet « Filtre & mix ».").weak());
+        if fx != self.fx {
+            self.fx = fx;
+            self.ctrl.send(Command::SetFx(fx));
+        }
+    }
+
+    fn record_tab(&mut self, ui: &mut egui::Ui) {
+        if self.rec_inputs.is_empty() {
+            self.rec_inputs = recorder::input_names();
+        }
+        let pad = self.selected;
+        ui.horizontal(|ui| {
+            ui.label("Entrée");
+            let current = self
+                .rec_inputs
+                .get(self.rec_input)
+                .cloned()
+                .unwrap_or_else(|| "(aucune entrée)".into());
+            egui::ComboBox::from_id_salt("input")
+                .selected_text(current)
+                .width(260.0)
+                .show_ui(ui, |ui| {
+                    for (i, n) in self.rec_inputs.iter().enumerate() {
+                        ui.selectable_value(&mut self.rec_input, i, n);
+                    }
+                });
+            if ui
+                .button("⟳")
+                .on_hover_text("Actualiser la liste des entrées")
+                .clicked()
+            {
+                self.rec_inputs = recorder::input_names();
+            }
+            ui.separator();
+            ui.label("Démarrer au-dessus de");
+            ui.add(
+                egui::Slider::new(&mut self.rec_threshold, 0.0..=0.5).custom_formatter(|v, _| {
+                    if v <= 0.0 {
+                        "tout de suite".into()
+                    } else {
+                        format!("{:.0} dB", 20.0 * v.log10())
+                    }
+                }),
+            );
+        });
+        ui.horizontal(|ui| match &mut self.rec {
+            None => {
+                if ui
+                    .add_sized(
+                        [180.0, 32.0],
+                        egui::Button::new(format!("● Enregistrer sur le pad {}", pad + 1)),
+                    )
+                    .clicked()
+                {
+                    let name = self.rec_inputs.get(self.rec_input).cloned();
+                    match Recording::start(name.as_deref(), self.rec_threshold) {
+                        Ok(r) => self.rec = Some(r),
+                        Err(e) => self.status = format!("Erreur : {e:#}"),
+                    }
+                }
+            }
+            Some(r) => {
+                r.poll();
+                let label = if r.is_capturing() {
+                    format!("■ Arrêter ({:.1} s)", r.seconds())
+                } else {
+                    "En attente du son…  ■ Annuler".into()
+                };
+                let level = r.level;
+                let stop = ui
+                    .add_sized(
+                        [180.0, 32.0],
+                        egui::Button::new(label).fill(Color32::from_rgb(170, 35, 30)),
+                    )
+                    .clicked();
+                ui.add(
+                    egui::ProgressBar::new(level.min(1.0))
+                        .desired_width(200.0)
+                        .text("niveau"),
+                );
+                if stop || r.seconds() > 120.0 {
+                    if let Some(r) = self.rec.take() {
+                        let (data, sr) = r.finish();
+                        if data.is_empty() {
+                            self.status = "Rien n'a été enregistré".into();
+                        } else {
+                            let secs = data.len() as f32 / sr as f32;
+                            self.set_source(pad, "enregistrement".into(), data, sr);
+                            self.tab = Tab::Sample;
+                            self.status = format!("Enregistré {secs:.1} s sur le pad {}", pad + 1);
+                        }
+                    }
+                }
+                ui.ctx().request_repaint();
+            }
+        });
+        ui.add_space(6.0);
+        ui.label(egui::RichText::new(
+            "Pour enregistrer le son du Mac (navigateur, lecteur de musique…) : installez BlackHole 2ch, \
+             puis dans Configuration audio et MIDI, créez un « périphérique à sorties multiples » (haut-parleurs + BlackHole) \
+             et choisissez-le comme sortie du Mac. Ici, choisissez « BlackHole 2ch » comme entrée.",
+        ).weak());
+    }
+
     fn grid_ui(&mut self, ui: &mut egui::Ui) {
         let steps = self.pattern.steps();
         let name_w = 190.0;
@@ -470,19 +1015,18 @@ impl App {
                         } else {
                             self.pads[pad].name.clone()
                         };
+                        let sel = self.selected == pad;
                         if ui
-                            .add_sized([150.0, cell], egui::Button::new(name).truncate())
+                            .add_sized(
+                                [150.0, cell],
+                                egui::Button::new(name).truncate().selected(sel),
+                            )
                             .on_hover_text(
-                                "Charger un son sur ce pad (wav, aiff, mp3, flac, ogg, m4a)",
+                                "Sélectionner ce pad pour l'éditer (forme d'onde, filtre, effets)",
                             )
                             .clicked()
                         {
-                            if let Some(p) = rfd::FileDialog::new()
-                                .add_filter("Audio", formats::READ_EXTENSIONS)
-                                .pick_file()
-                            {
-                                self.load_file(pad, &p);
-                            }
+                            self.selected = pad;
                         }
                     },
                 );
@@ -586,6 +1130,16 @@ impl eframe::App for App {
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.label(format!("{}   ·   Clic : coup   ·   Clic droit : accent   ·   Espace : lecture   ·   Pads : WXCV / QSDF / AZER / 1234", self.status));
         });
+        egui::Panel::bottom("editor")
+            .resizable(true)
+            .default_size(330.0)
+            .min_size(200.0)
+            .show(ui, |ui| {
+                ui.add_space(4.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("editor-scroll")
+                    .show(ui, |ui| self.editor_ui(ui));
+            });
         egui::CentralPanel::default().show(ui, |ui| {
             self.transport_ui(ui);
             ui.separator();
