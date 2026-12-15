@@ -33,15 +33,21 @@ impl Sample {
         }
     }
 
-    /// Charge un fichier WAV (8/16/24/32 bits entiers ou 32 bits flottants), mixé en mono.
-    pub fn load_wav(path: &Path, sr_engine: u32, colour: Option<&ColourParams>) -> Result<Self> {
-        let (mono, sr) = read_wav_mono(path)?;
+    /// Charge un fichier audio (WAV, AIFF, MP3, FLAC, OGG, M4A…), mixé en mono.
+    pub fn load_file(path: &Path, sr_engine: u32, colour: Option<&ColourParams>) -> Result<Self> {
+        let (mono, sr) = read_audio_mono(path)?;
         let name = path
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
         Ok(Self::prepare(&name, &mono, sr, sr_engine, colour))
     }
+}
+
+/// Lit un fichier audio de n'importe quel format pris en charge : (signal mono, fréquence).
+pub fn read_audio_mono(path: &Path) -> Result<(Vec<f32>, u32)> {
+    let d = crate::formats::decode_file(path)?;
+    Ok((d.to_mono(), d.sample_rate))
 }
 
 /// Lit un WAV et renvoie (signal mono en f32, fréquence d'échantillonnage).

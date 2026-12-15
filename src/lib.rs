@@ -8,6 +8,7 @@
 
 pub mod dsp;
 pub mod engine;
+pub mod formats;
 pub mod sample;
 pub mod sequencer;
 pub mod synth;

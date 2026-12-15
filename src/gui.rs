@@ -20,6 +20,7 @@ use eframe::egui::{self, Color32, CornerRadius, Sense, Stroke, Vec2};
 use crate::audio::{self, AudioOutput};
 use crate::dsp::ColourParams;
 use crate::engine::{Command, Controller, Engine};
+use crate::formats::{self, ExportFormat};
 use crate::midi::{self, MidiInputs};
 use crate::sample::{self, Sample};
 use crate::sequencer::{Pattern, NUM_PADS, STEPS_PER_BAR, TICKS_PER_STEP};
@@ -168,7 +169,7 @@ impl App {
     }
 
     fn load_file(&mut self, pad: usize, path: &Path) {
-        match sample::read_wav_mono(path) {
+        match sample::read_audio_mono(path) {
             Ok((mono, sr)) => {
                 let name = path
                     .file_stem()
@@ -185,7 +186,11 @@ impl App {
         let mut files: Vec<PathBuf> = match std::fs::read_dir(dir) {
             Ok(rd) => rd
                 .filter_map(|e| e.ok().map(|e| e.path()))
-                .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("wav")))
+                .filter(|p| {
+                    p.extension().and_then(|x| x.to_str()).is_some_and(|x| {
+                        formats::READ_EXTENSIONS.contains(&x.to_ascii_lowercase().as_str())
+                    })
+                })
                 .collect(),
             Err(e) => {
                 self.status = format!("Erreur : {e}");
@@ -250,7 +255,7 @@ impl App {
         }
     }
 
-    fn export_wav(&mut self, path: &Path) {
+    fn export(&mut self, path: &Path) {
         let mut engine = Engine::new(self.sample_rate);
         for (i, p) in self.pads.iter().enumerate() {
             if let Some(s) = &p.prepared {
@@ -261,7 +266,7 @@ impl App {
         engine.set_swing(self.swing);
         engine.set_pattern(self.pattern.clone());
         let audio = engine.render_loops(4, 1.0);
-        self.status = match sample::write_wav_stereo(path, &audio, self.sample_rate) {
+        self.status = match formats::write_file(path, &audio, 2, self.sample_rate) {
             Ok(()) => format!("Exporté : {} (4 tours)", path.display()),
             Err(e) => format!("Erreur : {e:#}"),
         };
@@ -376,15 +381,24 @@ impl App {
                     self.load_kit(&dir);
                 }
             }
-            if ui.button("⬇ Exporter en WAV").clicked() {
-                if let Some(p) = rfd::FileDialog::new()
-                    .add_filter("WAV", &["wav"])
-                    .set_file_name("boucle.wav")
-                    .save_file()
-                {
-                    self.export_wav(&p);
+            ui.menu_button("⬇ Exporter", |ui| {
+                for fmt in ExportFormat::ALL {
+                    if ui.button(fmt.label()).clicked() {
+                        ui.close();
+                        let ext = fmt.extension();
+                        if let Some(mut p) = rfd::FileDialog::new()
+                            .add_filter(fmt.label(), &[ext])
+                            .set_file_name(format!("boucle.{ext}"))
+                            .save_file()
+                        {
+                            if ExportFormat::from_path(&p) != Some(fmt) {
+                                p.set_extension(ext);
+                            }
+                            self.export(&p);
+                        }
+                    }
                 }
-            }
+            });
             if ui.button("🗑 Effacer").clicked() {
                 self.pattern = Pattern::empty(self.pattern.bars);
                 self.push_pattern();
@@ -458,11 +472,13 @@ impl App {
                         };
                         if ui
                             .add_sized([150.0, cell], egui::Button::new(name).truncate())
-                            .on_hover_text("Charger un fichier WAV sur ce pad")
+                            .on_hover_text(
+                                "Charger un son sur ce pad (wav, aiff, mp3, flac, ogg, m4a)",
+                            )
                             .clicked()
                         {
                             if let Some(p) = rfd::FileDialog::new()
-                                .add_filter("WAV", &["wav"])
+                                .add_filter("Audio", formats::READ_EXTENSIONS)
                                 .pick_file()
                             {
                                 self.load_file(pad, &p);

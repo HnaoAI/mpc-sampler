@@ -8,6 +8,7 @@ use clap::{Args, Parser, Subcommand};
 
 use mpc_sampler::dsp::ColourParams;
 use mpc_sampler::engine::Engine;
+use mpc_sampler::formats;
 use mpc_sampler::sample::{self, Sample};
 use mpc_sampler::sequencer::{Pattern, NUM_PADS};
 use mpc_sampler::synth;
@@ -33,14 +34,14 @@ enum Cmd {
         #[arg(long)]
         kit: Option<PathBuf>,
     },
-    /// Applique la couleur MPC à un fichier WAV.
+    /// Applique la couleur MPC à un fichier audio (lecture : wav, aiff, mp3, flac, ogg, m4a ; écriture : wav, aiff, flac, mp3).
     Process {
         input: PathBuf,
         output: PathBuf,
         #[command(flatten)]
         colour: ColourArgs,
     },
-    /// Rend une boucle en WAV (sans carte son).
+    /// Rend une boucle dans un fichier .wav, .aiff, .flac ou .mp3 (sans carte son).
     Render {
         output: PathBuf,
         #[command(flatten)]
@@ -93,7 +94,7 @@ impl ColourArgs {
 
 #[derive(Args, Clone)]
 struct SongArgs {
-    /// Dossier de samples WAV : triés par nom, ils vont sur les pads 1 à 16.
+    /// Dossier de samples (wav, aiff, mp3, flac, ogg, m4a) : triés par nom, ils vont sur les pads 1 à 16.
     /// Sans dossier, une batterie synthétique est utilisée (1 kick, 2 snare, 3 hat).
     #[arg(long)]
     kit: Option<PathBuf>,
@@ -125,9 +126,9 @@ fn main() -> Result<()> {
             output,
             colour,
         } => {
-            let (mono, sr) = sample::read_wav_mono(&input)?;
+            let (mono, sr) = sample::read_audio_mono(&input)?;
             let s = Sample::prepare("in", &mono, sr, sr, colour.params().as_ref());
-            sample::write_wav_mono(&output, &s.data, sr)?;
+            formats::write_file(&output, &s.data, 1, sr)?;
             println!("Écrit {}", output.display());
         }
         Cmd::Render {
@@ -138,7 +139,7 @@ fn main() -> Result<()> {
             let sr = 44_100;
             let mut engine = build_engine(&song, sr)?;
             let audio = engine.render_loops(loops.max(1), 1.0);
-            sample::write_wav_stereo(&output, &audio, sr)?;
+            formats::write_file(&output, &audio, 2, sr)?;
             println!(
                 "Écrit {} ({} tours, {} BPM, swing {} %)",
                 output.display(),
@@ -194,15 +195,21 @@ fn load_kit(dir: &Path, sr: u32, colour: Option<&ColourParams>) -> Result<Vec<Sa
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
         .with_context(|| format!("lecture du dossier {}", dir.display()))?
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("wav")))
+        .filter(|p| is_audio(p))
         .collect();
     files.sort();
     if files.is_empty() {
-        bail!("aucun fichier .wav dans {}", dir.display());
+        bail!("aucun fichier audio dans {}", dir.display());
     }
     files
         .into_iter()
         .take(NUM_PADS)
-        .map(|f| Sample::load_wav(&f, sr, colour))
+        .map(|f| Sample::load_file(&f, sr, colour))
         .collect()
+}
+
+fn is_audio(p: &Path) -> bool {
+    p.extension()
+        .and_then(|x| x.to_str())
+        .is_some_and(|x| formats::READ_EXTENSIONS.contains(&x.to_ascii_lowercase().as_str()))
 }

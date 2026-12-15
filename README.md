@@ -15,7 +15,7 @@ Fiche technique et sources : voir le document « Fiche technique : son MPC60 et 
 | 1 | Fiche son + pile technique | fait |
 | 2 | Moteur sonore : samples, couleur 12 bits, voix, horloge 96 PPQN, swing | fait |
 | 3 | Interface graphique (egui) : grille de pas, boucles, tempo, swing | fait |
-| 4 | Pads au clavier / MIDI, export WAV depuis l'interface, installeur | à faire |
+| 4 | Pads au clavier / MIDI, enregistrement, formats MP3/FLAC/AIFF, app Mac | en cours |
 
 ## Installation
 
@@ -36,7 +36,11 @@ La fenêtre s'ouvre avec le kit de batterie acoustique et une boucle d'exemple.
 - **Tempo**, **Swing** (50 à 75 %), **Mesures** (1 à 4 ; en allongeant, la boucle est recopiée).
 - **Couleur MPC** : active ou coupe le son 12 bits / 40 kHz pour comparer.
 - Bouton numéroté : écouter le pad. Bouton avec le nom : charger un autre WAV sur ce pad.
-- **Ouvrir / Enregistrer la grille** (format texte ci-dessous), **Charger un kit** (dossier de WAV), **Exporter en WAV** (4 tours de boucle).
+- **Pads au clavier** (positions 4 × 4 comme sur la machine) : `W X C V` = pads 1–4, `Q S D F` = 5–8, `A Z E R` = 9–12, `1 2 3 4` = 13–16 (clavier AZERTY).
+- **Contrôleur MIDI** : branché avant le lancement, ses notes 36 à 51 jouent les pads 1 à 16.
+- **● Rec** pendant la lecture : les pads joués s'inscrivent dans la grille, calés sur la double-croche la plus proche.
+- **Ouvrir / Enregistrer la grille** (format texte ci-dessous), **Charger un kit** (dossier de sons), **Exporter** la boucle (4 tours) en WAV, AIFF, FLAC ou MP3 320 kb/s.
+- Sons acceptés : WAV, AIFF, MP3, FLAC, OGG, M4A/AAC.
 
 ## Ligne de commande
 
@@ -50,7 +54,7 @@ cargo run --release -- play --kit examples/kit-acoustique --pattern examples/aco
 # Avec vos samples et votre grille
 cargo run --release -- play --kit ./mes-samples --pattern examples/boom-bap.txt --bpm 92 --swing 62
 
-# Comparer avec / sans la couleur MPC
+# Comparer avec / sans la couleur MPC (l'extension choisit le format : .wav, .aiff, .flac, .mp3)
 cargo run --release -- render avec.wav --pattern examples/boom-bap.txt
 cargo run --release -- render sans.wav --pattern examples/boom-bap.txt --clean
 

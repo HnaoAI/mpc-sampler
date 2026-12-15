@@ -22,6 +22,9 @@ eframe = { version = "0.38", optional = true }
 rfd = { version = "0.18", optional = true }
 clap = { version = "4.6.10", features = ["derive"] }
 midir = { version = "0.11", optional = true }
+symphonia = { version = "0.6", features = ["all"] }
+mp3lame-encoder = "0.3"
+flacenc = "0.5"
 
 [profile.dev]
 opt-level = 2
