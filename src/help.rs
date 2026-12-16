@@ -133,6 +133,13 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 - « Boucle » : la zone se répète jusqu'au coup suivant sur ce pad ou jusqu'à l'arrêt.
 - « ↺ Son entier » remet les marqueurs aux extrémités.
 
+# Tempo du son (BPM)
+- Au-dessus de la forme d'onde, l'app affiche le tempo de la zone entre DÉBUT et FIN, et sa fiabilité (élevée, moyenne, faible).
+- Si la zone dure un nombre exact de temps (« boucle de 8 temps (2 mesures) »), c'est une boucle et son tempo est exact.
+- Il arrive que le tempo trouvé soit le double ou la moitié du vrai (boucle très lente, rythme « half-time ») : « ×2 » et « ÷2 » corrigent.
+- « ⇥ Appliquer au projet » règle le tempo du projet sur celui du son. Cmd + Z annule.
+- Sur un son sans rythme (nappe, coup isolé, voix), l'app l'indique plutôt que d'inventer un tempo.
+
 # Zoomer pour découper précisément
 - Pince le trackpad ou fais Cmd + molette sur la forme d'onde : le zoom se fait autour du pointeur, jusqu'à voir chaque échantillon.
 - Glisse à deux doigts vers la gauche ou la droite (ou utilise la barre sous le son) pour te déplacer.

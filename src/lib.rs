@@ -15,6 +15,7 @@ pub mod machine;
 pub mod sample;
 pub mod sequencer;
 pub mod synth;
+pub mod tempo;
 
 #[cfg(feature = "playback")]
 pub mod audio;

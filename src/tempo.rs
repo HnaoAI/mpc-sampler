@@ -1,0 +1,515 @@
+//! Détection du tempo (BPM) d'un sample.
+//!
+//! 1. **Attaques** : le son est coupé en trois bandes (graves, médiums, aigus). Dans chaque bande,
+//!    on mesure l'énergie toutes les 5 ms (compressée en logarithme) et on ne garde que ses hausses.
+//!    La somme des trois donne une « courbe d'attaques » qui monte à chaque coup.
+//! 2. **Périodicité** : l'autocorrélation de cette courbe dit à quels écarts les coups se
+//!    répètent. Chaque tempo candidat (60 à 200 BPM) est noté d'après les écarts d'un temps, deux,
+//!    trois et quatre temps (et d'une croche), avec une préférence autour de 85 BPM.
+//! 3. **Boucle** : si la durée du son tombe sur un nombre entier de temps (1, 2, 4, 8… temps)
+//!    proche du tempo trouvé, le son est une boucle et le tempo exact est celui de la boucle.
+//!
+//! Fiabilité (mesurée par les tests de ce module) :
+//! - boucle de batterie coupée pile (durée = nombre entier de temps) : tempo exact au centième ;
+//! - boucle avec une fin qui résonne, extrait coupé n'importe où, swing jusqu'à 62 % : à ±0,3 BPM ;
+//! - entre un tempo et son double (ou sa moitié), le choix se fait sur ce qui s'entend le plus
+//!   souvent : juste de 70 à 140 BPM pour le hip-hop, de 100 à 135 pour la house. Plus lent, on
+//!   peut obtenir le double ; plus rapide ou « half-time », la moitié. L'app propose ×2 et ÷2 ;
+//! - son sans rythme (nappe, coup isolé, bruit, silence) : « pas de tempo » plutôt qu'un chiffre
+//!   inventé. Des coups irréguliers donnent au mieux une fiabilité « faible ».
+
+/// Tempo détecté.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TempoEstimate {
+    /// Tempo en battements par minute.
+    pub bpm: f32,
+    /// De 0 (au hasard) à 1 (rythme très net).
+    pub confidence: f32,
+    /// Le son dure exactement ce nombre de temps : c'est une boucle et `bpm` en découle.
+    pub loop_beats: Option<u32>,
+}
+
+impl TempoEstimate {
+    /// Fiabilité en mots, pour l'affichage.
+    pub fn reliability(&self) -> &'static str {
+        if self.loop_beats.is_some() && self.confidence >= 0.3 || self.confidence >= 0.45 {
+            "élevée"
+        } else if self.confidence >= 0.3 {
+            "moyenne"
+        } else {
+            "faible"
+        }
+    }
+}
+
+pub const MIN_BPM: f32 = 60.0;
+pub const MAX_BPM: f32 = 200.0;
+/// Images par seconde visées pour la courbe d'attaques (une toutes les 5 ms environ).
+const ENV_RATE: f32 = 200.0;
+/// Écart maximal (en secondes) utilisé pour noter un tempo.
+const MAX_SCORE_LAG: f32 = 2.5;
+/// En dessous, on considère qu'il n'y a pas de rythme.
+const MIN_CONFIDENCE: f32 = 0.15;
+
+/// Estime le tempo d'un son mono. `None` : son trop court ou sans rythme net.
+pub fn estimate_bpm(data: &[f32], sample_rate: u32) -> Option<TempoEstimate> {
+    let sr = sample_rate as f32;
+    let duration = data.len() as f32 / sr;
+    // Il faut au moins deux temps au tempo le plus lent… ou une boucle d'un temps au plus rapide.
+    if sample_rate == 0 || duration < 60.0 / MAX_BPM * 2.0 {
+        return None;
+    }
+    let hop = hop_size(sample_rate);
+    let rate = sr / hop as f32; // images par seconde, exactement
+    let env = onset_envelope(data, sample_rate);
+    let hits = count_hits(&env);
+    if hits < 4 {
+        return None;
+    }
+    let acf = autocorrelation(&env, (60.0 / MIN_BPM * rate * 4.0) as usize + 2);
+    if acf[0] <= 0.0 {
+        return None;
+    }
+
+    // Recherche grossière (pas de 0,5 BPM), puis fine (0,02 BPM) autour du meilleur.
+    let score = |bpm: f32| score_tempo(&acf, rate, bpm) * tempo_prior(bpm);
+    let mut best = (MIN_BPM, f32::MIN);
+    let mut b = MIN_BPM;
+    while b <= MAX_BPM {
+        let s = score(b);
+        if s > best.1 {
+            best = (b, s);
+        }
+        b += 0.5;
+    }
+    let mut b = (best.0 - 1.0).max(MIN_BPM);
+    let coarse = best.0;
+    while b <= (coarse + 1.0).min(MAX_BPM) {
+        let s = score(b);
+        if s > best.1 {
+            best = (b, s);
+        }
+        b += 0.02;
+    }
+    let confidence = (score_tempo(&acf, rate, best.0) / acf[0]).clamp(0.0, 1.0);
+    let mut bpm = refine(&acf, rate, best.0);
+    if confidence < MIN_CONFIDENCE {
+        return None;
+    }
+
+    // Une boucle dure un nombre entier de temps : son tempo exact en découle.
+    let mut loop_beats = None;
+    let mut closest = 0.02f32; // écart toléré : 2 %
+    for n in [1u32, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128] {
+        let candidate = 60.0 * n as f32 / duration;
+        let gap = (candidate / bpm - 1.0).abs();
+        if gap < closest {
+            closest = gap;
+            loop_beats = Some(n);
+        }
+    }
+    if let Some(n) = loop_beats {
+        bpm = 60.0 * n as f32 / duration;
+    }
+    Some(TempoEstimate {
+        bpm,
+        confidence,
+        loop_beats,
+    })
+}
+
+/// Pas d'analyse en échantillons (~5 ms).
+fn hop_size(sample_rate: u32) -> usize {
+    ((sample_rate as f32 / ENV_RATE).round() as usize).max(1)
+}
+
+/// Courbe d'attaques : hausses d'énergie (log) dans trois bandes, une valeur toutes les 5 ms.
+fn onset_envelope(data: &[f32], sample_rate: u32) -> Vec<f32> {
+    let sr = sample_rate as f32;
+    let hop = hop_size(sample_rate);
+    let frames = data.len() / hop;
+    let coef = |fc: f32| 1.0 - (-2.0 * std::f32::consts::PI * fc / sr).exp();
+    let (a_low, a_mid) = (coef(200.0), coef(2500.0));
+    let (mut lp_low, mut lp_mid) = (0.0f32, 0.0f32);
+    let mut energy = vec![[0.0f32; 3]; frames];
+    for (f, e) in energy.iter_mut().enumerate() {
+        for &x in &data[f * hop..(f + 1) * hop] {
+            lp_low += a_low * (x - lp_low);
+            lp_mid += a_mid * (x - lp_mid);
+            let bands = [lp_low, lp_mid - lp_low, x - lp_mid];
+            for (acc, b) in e.iter_mut().zip(bands) {
+                *acc += b * b;
+            }
+        }
+    }
+    // Fenêtre glissante de 20 ms (4 pas) : l'énergie d'un son tenu ne bouge plus d'une image à
+    // l'autre, alors qu'une attaque reste nette.
+    let energy: Vec<[f32; 3]> = (0..frames)
+        .map(|i| {
+            let mut sum = [0.0f32; 3];
+            for e in &energy[i.saturating_sub(3)..=i] {
+                for k in 0..3 {
+                    sum[k] += e[k];
+                }
+            }
+            sum
+        })
+        .collect();
+    // Compression logarithmique relative au maximum de toutes les bandes : un coup faible compte,
+    // mais une bande presque vide ne fait pas de bruit.
+    let top = energy
+        .iter()
+        .flat_map(|e| e.iter().cloned())
+        .fold(0.0f32, f32::max);
+    if top <= 0.0 {
+        return vec![0.0; frames];
+    }
+    let log: Vec<[f32; 3]> = energy
+        .iter()
+        .map(|e| e.map(|v| (1.0 + 1000.0 * v / top).ln()))
+        .collect();
+    let mut env: Vec<f32> = (0..frames)
+        .map(|i| {
+            if i == 0 {
+                return 0.0;
+            }
+            (0..3).map(|k| (log[i][k] - log[i - 1][k]).max(0.0)).sum()
+        })
+        .collect();
+    // On retire la moyenne locale (~0,3 s) pour ne garder que les pics.
+    let half = 30usize;
+    let mut prefix = vec![0.0f64; frames + 1];
+    for i in 0..frames {
+        prefix[i + 1] = prefix[i] + env[i] as f64;
+    }
+    for (i, v) in env.iter_mut().enumerate() {
+        let (a, b) = (i.saturating_sub(half), (i + half + 1).min(frames));
+        let mean = ((prefix[b] - prefix[a]) / (b - a) as f64) as f32;
+        *v = (*v - mean).max(0.0);
+    }
+    env
+}
+
+/// Nombre de coups nets (pics de la courbe d'attaques, au moins 60 ms d'écart).
+fn count_hits(env: &[f32]) -> usize {
+    let peak = env.iter().cloned().fold(0.0f32, f32::max);
+    // Un vrai coup fait au moins doubler l'énergie d'une bande (ln 2 ≈ 0,7).
+    if peak < 0.7 {
+        return 0;
+    }
+    let threshold = (peak * 0.25).max(0.5);
+    let gap = (0.06 * ENV_RATE) as usize;
+    let mut last: Option<usize> = None;
+    let mut hits = 0;
+    for (i, &v) in env.iter().enumerate() {
+        if v >= threshold && last.is_none_or(|l| i - l >= gap) {
+            hits += 1;
+            last = Some(i);
+        }
+    }
+    hits
+}
+
+/// Autocorrélation (moyenne par terme, centrée), pour les écarts 0 à `max_lag`.
+fn autocorrelation(env: &[f32], max_lag: usize) -> Vec<f32> {
+    let n = env.len();
+    let mean = env.iter().sum::<f32>() / n.max(1) as f32;
+    let x: Vec<f32> = env.iter().map(|v| v - mean).collect();
+    (0..=max_lag.min(n.saturating_sub(1)))
+        .map(|lag| {
+            let m = n - lag;
+            x[..m]
+                .iter()
+                .zip(&x[lag..])
+                .map(|(a, b)| a * b)
+                .sum::<f32>()
+                / m as f32
+        })
+        .collect()
+}
+
+/// Valeur de l'autocorrélation à un écart fractionnaire (interpolation linéaire).
+fn acf_at(acf: &[f32], lag: f32) -> Option<f32> {
+    let i = lag.floor() as usize;
+    if i + 1 >= acf.len() {
+        return None;
+    }
+    let t = lag - i as f32;
+    Some(acf[i] * (1.0 - t) + acf[i + 1] * t)
+}
+
+/// Note d'un tempo : l'autocorrélation à un, deux, trois et quatre temps, et à une croche
+/// (jusqu'à 2,5 s). Un écart hors de portée compte pour zéro, comme un écart sans coup.
+/// On prend le maximum dans ±1 image autour de chaque écart (le swing et le jeu humain bougent
+/// un peu les coups).
+fn score_tempo(acf: &[f32], rate: f32, bpm: f32) -> f32 {
+    let beat = 60.0 / bpm * rate;
+    let peak_near = |lag: f32| {
+        [-1.0f32, 0.0, 1.0]
+            .iter()
+            .filter_map(|d| acf_at(acf, lag + d))
+            .fold(None, |m: Option<f32>, v| Some(m.map_or(v, |m| m.max(v))))
+    };
+    let mut sum = 0.0;
+    for (mult, w) in [
+        (1.0f32, 1.0f32),
+        (2.0, 1.0),
+        (3.0, 0.5),
+        (4.0, 1.0),
+        (0.5, 1.0),
+    ] {
+        // Au-delà de 2,5 s, l'écart tombe souvent sur la répétition d'une mesure entière, qui
+        // ressemble à elle-même quel que soit le tempo : elle pousserait vers le tempo moitié.
+        if beat * mult > MAX_SCORE_LAG * rate {
+            continue;
+        }
+        if let Some(v) = peak_near(beat * mult) {
+            sum += w * v;
+        }
+    }
+    sum / 4.5 // somme des poids
+}
+
+/// Affine le tempo d'après la position exacte des pics de l'autocorrélation à 1, 2… 8 temps :
+/// plus l'écart est grand, plus il est précis (droite des moindres carrés passant par zéro).
+fn refine(acf: &[f32], rate: f32, bpm: f32) -> f32 {
+    let beat = 60.0 / bpm * rate;
+    let (mut num, mut den) = (0.0f32, 0.0f32);
+    for k in 1..=8 {
+        let centre = (beat * k as f32).round() as usize;
+        if centre < 3 || centre + 3 >= acf.len() {
+            break;
+        }
+        let i = (centre - 2..=centre + 2)
+            .max_by(|&a, &b| acf[a].total_cmp(&acf[b]))
+            .unwrap_or(centre);
+        if acf[i] <= 0.0 {
+            continue;
+        }
+        // Sommet de la parabole passant par les trois points autour du maximum.
+        let (a, b, c) = (acf[i - 1], acf[i], acf[i + 1]);
+        let d = a - 2.0 * b + c;
+        let offset = if d < 0.0 {
+            (0.5 * (a - c) / d).clamp(-0.5, 0.5)
+        } else {
+            0.0
+        };
+        let kf = k as f32;
+        num += kf * (i as f32 + offset);
+        den += kf * kf;
+    }
+    if den == 0.0 {
+        return bpm;
+    }
+    let refined = 60.0 * rate / (num / den);
+    if (refined / bpm - 1.0).abs() < 0.02 {
+        refined
+    } else {
+        bpm
+    }
+}
+
+/// Préférence pour les tempos courants (autour de 85 BPM, cœur du hip-hop fait à la MPC), pour départager un tempo de
+/// son double ou de sa moitié quand les deux collent.
+fn tempo_prior(bpm: f32) -> f32 {
+    let octaves = (bpm / 85.0).log2();
+    (-0.5 * octaves.powi(2)).exp()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::Engine;
+    use crate::sequencer::Pattern;
+    use crate::synth;
+    use std::sync::Arc;
+
+    const SR: u32 = 44_100;
+
+    /// Rend une grille avec la petite batterie de synthèse, en mono.
+    fn render(grid: &str, bpm: f32, swing: f32, loops: u32, tail: f32) -> Vec<f32> {
+        let mut e = Engine::new(SR);
+        for (pad, (name, data)) in synth::demo_kit(SR).into_iter().enumerate() {
+            e.set_sample(pad, Arc::new(crate::sample::Sample::new(name, data)));
+        }
+        e.set_tempo(bpm);
+        e.set_swing(swing);
+        e.set_pattern(Pattern::parse(grid).unwrap());
+        e.render_loops(loops, tail)
+            .chunks(2)
+            .map(|f| 0.5 * (f[0] + f[1]))
+            .collect()
+    }
+
+    const BOOM_BAP: &str = include_str!("../examples/boom-bap.txt");
+    const FOUR_ON_FLOOR: &str = "\
+1 x . . . x . . . x . . . x . . .
+2 . . . . x . . . . . . . x . . .
+3 . . x . . . x . . . x . . . x .
+";
+    const HALF_TIME: &str = "\
+1 x . . . . . x . . . . . . . . . | x . . x . . . . . . . . . . . .
+2 . . . . . . . . x . . . . . . . | . . . . . . . . x . . . . . . .
+3 x . x . x . x . x . x . x . x . | x . x . x . x . x . x . x . x .
+";
+
+    fn close(a: f32, b: f32, tol: f32) -> bool {
+        (a - b).abs() <= tol
+    }
+
+    #[test]
+    fn exact_loops_give_the_exact_tempo() {
+        for &(grid, bpm) in &[
+            (BOOM_BAP, 92.0f32),
+            (BOOM_BAP, 86.5),
+            (FOUR_ON_FLOOR, 124.0),
+            (HALF_TIME, 140.0),
+            (FOUR_ON_FLOOR, 128.0),
+            (BOOM_BAP, 76.0),
+        ] {
+            let d = render(grid, bpm, 50.0, 2, 0.0);
+            let e = estimate_bpm(&d, SR).unwrap_or_else(|| panic!("{bpm} : rien trouvé"));
+            assert!(close(e.bpm, bpm, 0.1), "{bpm} → {e:?}");
+            assert!(e.loop_beats.is_some(), "{bpm} → {e:?}");
+            assert_eq!(e.reliability(), "élevée", "{bpm} → {e:?}");
+        }
+    }
+
+    #[test]
+    fn loops_with_a_tail_or_swing_stay_close() {
+        // Avec une fin qui résonne, la durée ne dit plus rien : seule la périodicité compte.
+        for &(grid, bpm, swing) in &[
+            (BOOM_BAP, 92.0f32, 50.0f32),
+            (BOOM_BAP, 95.0, 62.0),
+            (FOUR_ON_FLOOR, 122.0, 58.0),
+            (FOUR_ON_FLOOR, 100.0, 50.0),
+        ] {
+            let d = render(grid, bpm, swing, 3, 0.73);
+            let e = estimate_bpm(&d, SR).unwrap_or_else(|| panic!("{bpm} : rien trouvé"));
+            assert!(close(e.bpm, bpm, 0.3), "{bpm} swing {swing} → {e:?}");
+            assert_eq!(e.loop_beats, None, "{e:?}");
+        }
+    }
+
+    #[test]
+    fn ambiguous_grooves_land_on_the_tempo_its_half_or_its_double() {
+        // Un rythme « half-time » à 150 s'entend aussi bien à 75, une boucle très lente aussi bien
+        // au double : les deux réponses se défendent, et l'app propose ×2 / ÷2.
+        for &(grid, bpm) in &[
+            (HALF_TIME, 150.0f32),
+            (FOUR_ON_FLOOR, 174.0),
+            (BOOM_BAP, 165.0),
+            (BOOM_BAP, 70.0),
+            (BOOM_BAP, 62.0),
+        ] {
+            let d = render(grid, bpm, 50.0, 3, 0.5);
+            let e = estimate_bpm(&d, SR).unwrap();
+            assert!(
+                [0.5, 1.0, 2.0]
+                    .iter()
+                    .any(|m| close(e.bpm, bpm * m, 0.5 * m)),
+                "{bpm} → {e:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn real_drums_from_the_demo_kit() {
+        // Vraie batterie jouée à la main (kit du dépôt), grille acoustique, couleur MPC60.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+        let mut e = Engine::new(SR);
+        let mut files: Vec<_> = std::fs::read_dir(dir.join("kit-acoustique"))
+            .unwrap()
+            .map(|f| f.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|x| x == "wav"))
+            .collect();
+        files.sort();
+        let colour = crate::machine::Machine::Mpc60.colour();
+        for (pad, f) in files.iter().enumerate() {
+            let s = crate::sample::Sample::load_file(f, SR, Some(&colour)).unwrap();
+            e.set_sample(pad, Arc::new(s));
+        }
+        let grid = std::fs::read_to_string(dir.join("acoustique.txt")).unwrap();
+        e.set_pattern(Pattern::parse(&grid).unwrap());
+        for bpm in [78.0f32, 92.0, 104.0] {
+            e.set_tempo(bpm);
+            let d: Vec<f32> = e
+                .render_loops(2, 1.0)
+                .chunks(2)
+                .map(|f| 0.5 * (f[0] + f[1]))
+                .collect();
+            let t = estimate_bpm(&d, SR).unwrap();
+            assert!(close(t.bpm, bpm, 0.3), "{bpm} → {t:?}");
+            assert_ne!(t.reliability(), "faible", "{t:?}");
+        }
+        // Chaque son du kit, seul, n'a pas de tempo.
+        for f in &files {
+            let (mono, sr) = crate::sample::read_audio_mono(f).unwrap();
+            assert_eq!(estimate_bpm(&mono, sr), None, "{}", f.display());
+        }
+    }
+
+    #[test]
+    fn a_cut_out_excerpt_is_found_too() {
+        // Un extrait qui ne commence pas sur le temps.
+        let d = render(BOOM_BAP, 98.0, 54.0, 4, 0.0);
+        let excerpt = &d[SR as usize / 3..d.len() - SR as usize / 2];
+        let e = estimate_bpm(excerpt, SR).unwrap();
+        assert!(close(e.bpm, 98.0, 0.3), "{e:?}");
+    }
+
+    #[test]
+    fn sounds_without_rhythm_give_no_tempo() {
+        let sr = SR as f32;
+        // Nappe tenue.
+        let pad: Vec<f32> = (0..SR as usize * 4)
+            .map(|i| {
+                let t = i as f32 / sr;
+                0.3 * (2.0 * std::f32::consts::PI * 220.0 * t).sin()
+                    + 0.2 * (2.0 * std::f32::consts::PI * 331.0 * t).sin()
+            })
+            .collect();
+        assert_eq!(estimate_bpm(&pad, SR), None);
+        // Coup isolé.
+        let mut one = synth::kick(SR);
+        one.resize(SR as usize * 3, 0.0);
+        assert_eq!(estimate_bpm(&one, SR), None);
+        // Bruit blanc.
+        let mut x = 0x1234_5678u32;
+        let noise: Vec<f32> = (0..SR as usize * 4)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                (x as f32 / u32::MAX as f32) - 0.5
+            })
+            .collect();
+        assert_eq!(estimate_bpm(&noise, SR), None);
+        // Silence et son trop court.
+        assert_eq!(estimate_bpm(&vec![0.0; SR as usize * 2], SR), None);
+        assert_eq!(estimate_bpm(&synth::snare(SR), SR), None);
+    }
+
+    #[test]
+    fn irregular_hits_are_not_trusted() {
+        // Des coups placés au hasard : pas de tempo, ou au mieux une fiabilité faible.
+        let snare = synth::snare(SR);
+        for seed in [0x9e37_79b9u32, 0x1234_5678, 0xdead_beef, 0x0bad_cafe, 42] {
+            let mut d = vec![0.0f32; SR as usize * 6];
+            let mut x = seed;
+            let mut at = 0usize;
+            while at + snare.len() < d.len() {
+                for (o, s) in d[at..].iter_mut().zip(&snare) {
+                    *o += s;
+                }
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                at += SR as usize / 10 + (x as usize % (SR as usize * 7 / 10));
+            }
+            if let Some(e) = estimate_bpm(&d, SR) {
+                assert_eq!(e.reliability(), "faible", "graine {seed:x} → {e:?}");
+            }
+        }
+    }
+}

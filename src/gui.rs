@@ -37,6 +37,7 @@ use crate::sequencer::{
 };
 use crate::skin::{self, Skin, TransportKey};
 use crate::synth;
+use crate::tempo::{self, TempoEstimate};
 use crate::update::{self, UpdateState, Updater};
 use serde::{Deserialize, Serialize};
 
@@ -323,7 +324,13 @@ pub struct App {
     /// Fenêtre « Aide » ouverte, et chapitre affiché.
     help_open: bool,
     help_chapter: usize,
+    /// Tempo détecté de la zone affichée : (pad, son, début, fin) → résultat, et facteur ×2 / ÷2
+    /// choisi par l'utilisateur. Recalculé seulement quand la zone change.
+    tempo: Option<(TempoKey, Option<TempoEstimate>, f32)>,
 }
+
+/// Ce qui identifie la zone analysée : pad, adresse de l'audio, début, fin.
+type TempoKey = (usize, usize, usize, usize);
 
 /// Cherche un dossier d'exemples : à côté du dossier courant (développement) ou dans
 /// `Contents/Resources` de l'application Mac.
@@ -400,6 +407,7 @@ impl App {
             tab: Tab::Sample,
             fx: FxParams::default(),
             onset_sensitivity: 0.5,
+            tempo: None,
             rec_inputs: Vec::new(),
             rec_input: 0,
             rec_threshold: 0.05,
@@ -1732,10 +1740,111 @@ impl App {
         });
     }
 
+    /// Ligne « Tempo du son » au-dessus de la forme d'onde : BPM détecté de la zone DÉBUT–FIN,
+    /// fiabilité, ×2 / ÷2 et bouton pour en faire le tempo du projet.
+    fn tempo_ui(&mut self, ui: &mut egui::Ui, full: &Arc<Sample>) {
+        let pad = self.selected;
+        let (start, end) = (
+            self.pads[pad].start,
+            self.pads[pad].end.min(full.data.len()),
+        );
+        let key = (pad, Arc::as_ptr(&full.data) as usize, start, end);
+        // Pendant qu'on glisse un marqueur, on attend le relâchement pour recalculer.
+        let dragging = ui.input(|i| i.pointer.any_down());
+        let stale = self.tempo.as_ref().is_none_or(|(k, _, _)| *k != key);
+        if stale && !(dragging && self.tempo.as_ref().is_some_and(|(k, ..)| k.0 == pad)) {
+            let est = (start < end)
+                .then(|| tempo::estimate_bpm(&full.data[start..end], self.sample_rate))
+                .flatten();
+            self.tempo = Some((key, est, 1.0));
+        }
+        let Some((_, est, factor)) = &mut self.tempo else {
+            return;
+        };
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Tempo du son").strong());
+            let Some(est) = *est else {
+                ui.label(
+                    egui::RichText::new(
+                        "pas de rythme net (son sans rythme, coup isolé ou zone trop courte)",
+                    )
+                    .weak(),
+                )
+                .on_hover_text(
+                    "Il faut au moins quatre coups qui reviennent à intervalles réguliers \
+                     pour trouver un tempo.",
+                );
+                return;
+            };
+            let bpm = est.bpm * *factor;
+            ui.label(
+                egui::RichText::new(format!("{bpm:.1} BPM"))
+                    .strong()
+                    .size(16.0)
+                    .color(Color32::from_rgb(140, 220, 120)),
+            );
+            if let Some(n) = est.loop_beats.filter(|_| *factor == 1.0) {
+                let bars = if n % 4 == 0 {
+                    format!(" ({} mesure{})", n / 4, if n > 4 { "s" } else { "" })
+                } else {
+                    String::new()
+                };
+                ui.label(format!("· boucle de {n} temps{bars}"))
+                    .on_hover_text(
+                        "La zone dure exactement ce nombre de temps : le tempo en découle.",
+                    );
+            }
+            let reliability = est.reliability();
+            let colour = match reliability {
+                "élevée" => Color32::from_rgb(140, 220, 120),
+                "moyenne" => Color32::from_rgb(230, 190, 90),
+                _ => Color32::from_rgb(230, 120, 100),
+            };
+            ui.label(egui::RichText::new(format!("· fiabilité {reliability}")).color(colour))
+                .on_hover_text(format!(
+                    "Régularité des coups : {:.0} %. Sur une boucle de batterie, le tempo est \
+                     presque toujours juste ; il arrive qu'il sorte au double ou à la moitié : \
+                     utilisez ×2 ou ÷2.",
+                    est.confidence * 100.0
+                ));
+            if ui
+                .add_enabled(bpm * 2.0 <= 300.0, egui::Button::new("×2"))
+                .on_hover_text("Doubler (si le tempo trouvé est la moitié du vrai)")
+                .clicked()
+            {
+                *factor *= 2.0;
+            }
+            if ui
+                .add_enabled(bpm / 2.0 >= 30.0, egui::Button::new("÷2"))
+                .on_hover_text("Diviser par deux (si le tempo trouvé est le double du vrai)")
+                .clicked()
+            {
+                *factor /= 2.0;
+            }
+            let target = ((bpm * 100.0).round() / 100.0).clamp(30.0, 300.0);
+            let applied = (self.bpm - target).abs() < 0.005;
+            let label = if applied {
+                "✓ Tempo du projet".to_string()
+            } else {
+                format!("⇥ Appliquer au projet ({:.1} → {target:.2})", self.bpm)
+            };
+            if ui
+                .add_enabled(!applied, egui::Button::new(label))
+                .on_hover_text("Règle le tempo du projet sur celui du son (Cmd+Z pour annuler)")
+                .clicked()
+            {
+                self.bpm = target;
+                self.ctrl.send(Command::SetTempo(self.bpm));
+                self.status = format!("Tempo du projet : {:.2} BPM (tempo du son)", self.bpm);
+            }
+        });
+    }
+
     fn waveform_ui(&mut self, ui: &mut egui::Ui) {
         let pad = self.selected;
         let full = self.pads[pad].full.clone();
         if let Some(full) = &full {
+            self.tempo_ui(ui, full);
             let len = full.data.len().max(1);
             self.wave_view.for_sound(pad, len);
             let (start, end) = (self.pads[pad].start, self.pads[pad].end);
