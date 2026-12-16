@@ -34,6 +34,7 @@ use crate::sequencer::{
     song_order, Note, Pattern, Quantize, Sequence, SongStep, MAX_BARS, MAX_SEQUENCES, NUM_PADS,
     PPQN, TICKS_PER_STEP,
 };
+use crate::skin::{self, Skin, TransportKey};
 use crate::synth;
 use serde::{Deserialize, Serialize};
 
@@ -129,6 +130,8 @@ pub struct App {
     bpm: f32,
     swing: f32,
     playing: bool,
+    paused: bool,
+    skin: Skin,
     colour_on: bool,
     machine: Machine,
     visible_rows: usize,
@@ -212,6 +215,8 @@ impl App {
         let _audio = audio::start(engine)?;
         let (midi_tx, midi_rx) = mpsc::channel();
         let repeat_flag = Arc::new(AtomicBool::new(false));
+        let skin = Skin::load();
+        skin.apply(&ctx);
         let midi = midi::connect_all(midi_ctrls, midi_tx, repeat_flag.clone(), move || {
             ctx.request_repaint()
         });
@@ -224,6 +229,8 @@ impl App {
             bpm: 92.0,
             swing: 58.0,
             playing: false,
+            paused: false,
+            skin,
             colour_on: true,
             machine: Machine::default(),
             visible_rows: 8,
@@ -476,13 +483,65 @@ impl App {
         self.push_arrangement();
     }
 
+    /// Espace : lecture / arrêt (depuis la pause, Espace relance la lecture).
     fn toggle_play(&mut self) {
-        self.playing = !self.playing;
-        self.ctrl.send(if self.playing {
-            Command::Play
+        if self.playing {
+            self.stop();
         } else {
-            Command::Stop
-        });
+            self.play();
+        }
+    }
+
+    fn play(&mut self) {
+        self.playing = true;
+        self.paused = false;
+        self.ctrl.send(Command::Play);
+    }
+
+    fn pause(&mut self) {
+        if self.playing {
+            self.playing = false;
+            self.paused = true;
+            self.ctrl.send(Command::Pause);
+        }
+    }
+
+    fn stop(&mut self) {
+        self.playing = false;
+        self.paused = false;
+        self.ctrl.send(Command::Stop);
+    }
+
+    /// Texte de l'écran LCD : séquence, position, tempo, état du transport.
+    fn lcd_lines(&self) -> Vec<String> {
+        let seq = if self.playing || self.paused {
+            self.playing_sequence().unwrap_or(self.current)
+        } else {
+            self.current
+        };
+        let (bar, beat) = if self.playing || self.paused {
+            let pos = self.position.load(Ordering::Relaxed);
+            if pos == u32::MAX {
+                (1, 1)
+            } else {
+                (pos / (PPQN * 4) + 1, (pos % (PPQN * 4)) / PPQN + 1)
+            }
+        } else {
+            (1, 1)
+        };
+        let state = if self.playing {
+            "▶ LECTURE"
+        } else if self.paused {
+            "II PAUSE"
+        } else {
+            "■ STOP"
+        };
+        let rec = if self.recording { "  ● REC" } else { "" };
+        vec![
+            format!("SEQ {:02}  MESURE {bar}.{beat}", seq + 1),
+            format!("TEMPO {:.1}  SWING {:.0}%", self.bpm, self.swing),
+            format!("{state}{rec}"),
+        ]
     }
 
     /// Index (dans `sequences`) de la séquence que le moteur joue en ce moment.
@@ -768,133 +827,181 @@ impl App {
     // ---------- Interface ----------
 
     fn transport_ui(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            let label = if self.playing {
-                "⏹ Stop"
-            } else {
-                "▶ Lecture"
-            };
-            if ui
-                .add_sized([96.0, 28.0], egui::Button::new(label))
-                .clicked()
-            {
-                self.toggle_play();
-            }
-            let rec_text = egui::RichText::new("● Rec").color(if self.recording {
-                Color32::WHITE
-            } else {
-                Color32::from_rgb(220, 70, 60)
-            });
-            let rec_fill = if self.recording {
-                Color32::from_rgb(190, 40, 35)
-            } else {
-                ui.visuals().widgets.inactive.weak_bg_fill
-            };
-            if ui
-                .add_sized([70.0, 28.0], egui::Button::new(rec_text).fill(rec_fill))
-                .on_hover_text("Enregistrer les pads joués pendant la lecture (quantifiés selon le réglage « Quantif. »)")
-                .clicked()
-            {
-                self.recording = !self.recording;
-            }
-            let nr_fill = if self.note_repeat {
-                Color32::from_rgb(40, 120, 190)
-            } else {
-                ui.visuals().widgets.inactive.weak_bg_fill
-            };
-            if ui
-                .add_sized(
-                    [110.0, 28.0],
-                    egui::Button::new("🔁 Note Repeat").fill(nr_fill),
-                )
-                .on_hover_text("Tant qu'un pad est tenu (touche, souris ou MIDI), il se répète au rythme choisi")
-                .clicked()
-            {
-                self.set_note_repeat(!self.note_repeat);
-            }
-            let mut rate = self.repeat_rate;
-            egui::ComboBox::from_id_salt("repeat-rate")
-                .width(60.0)
-                .selected_text(rate.label())
-                .show_ui(ui, |ui| {
-                    for q in Quantize::ALL.into_iter().filter(|q| *q != Quantize::Off) {
-                        ui.selectable_value(&mut rate, q, q.label());
-                    }
+        let pal = self.skin.palette();
+        egui::Frame::new()
+            .fill(pal.deck)
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(egui::Margin::symmetric(12, 10))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    // Écran LCD
+                    ui.vertical(|ui| {
+                        ui.add_space(14.0);
+                        skin::lcd(ui, &self.lcd_lines());
+                    });
+                    ui.add_space(14.0);
+                    // Gros boutons de transport
+                    egui::Frame::new()
+                        .fill(pal.well)
+                        .corner_radius(CornerRadius::same(6))
+                        .inner_margin(egui::Margin::symmetric(12, 6))
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.x = 14.0;
+                            ui.horizontal(|ui| {
+                                let rec = skin::transport_key(ui, self.skin, TransportKey::Rec, self.recording)
+                                    .on_hover_text("Armer l'enregistrement : les pads joués pendant la lecture s'inscrivent dans la séquence (quantifiés selon « Quantif. »)");
+                                if rec.clicked() {
+                                    self.recording = !self.recording;
+                                }
+                                if skin::transport_key(ui, self.skin, TransportKey::Stop, false)
+                                    .on_hover_text("Arrêter et revenir au début")
+                                    .clicked()
+                                {
+                                    self.stop();
+                                }
+                                if skin::transport_key(ui, self.skin, TransportKey::Play, self.playing)
+                                    .on_hover_text("Lecture (Espace)")
+                                    .clicked()
+                                {
+                                    self.play();
+                                }
+                                if skin::transport_key(ui, self.skin, TransportKey::Pause, self.paused)
+                                    .on_hover_text("Pause : la lecture reprend au même endroit")
+                                    .clicked()
+                                {
+                                    if self.paused {
+                                        self.play();
+                                    } else {
+                                        self.pause();
+                                    }
+                                }
+                            });
+                        });
+                    ui.add_space(14.0);
+                    // Réglages
+                    ui.vertical(|ui| {
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            ui.label("Tempo");
+                            if ui
+                                .add(
+                                    egui::DragValue::new(&mut self.bpm)
+                                        .range(30.0..=300.0)
+                                        .speed(0.5)
+                                        .suffix(" BPM"),
+                                )
+                                .changed()
+                            {
+                                self.ctrl.send(Command::SetTempo(self.bpm));
+                            }
+                            ui.separator();
+                            ui.label("Swing");
+                            let clock = self.machine.clock();
+                            let (lo, hi) = clock.swing_range();
+                            if ui
+                                .add(
+                                    egui::Slider::new(&mut self.swing, lo..=hi)
+                                        .step_by(1.0)
+                                        .suffix(" %"),
+                                )
+                                .on_hover_text(match clock.swing_steps {
+                                    Some(_) => "SP-1200 : 50, 54, 58, 63, 67 ou 71 %",
+                                    None => "De 50 % (droit) à 75 %",
+                                })
+                                .changed()
+                            {
+                                self.swing = clock.snap_swing(self.swing);
+                                self.ctrl.send(Command::SetSwing(self.swing));
+                            }
+                        });
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            let nr_fill = if self.note_repeat {
+                                Color32::from_rgb(40, 120, 190)
+                            } else {
+                                ui.visuals().widgets.inactive.weak_bg_fill
+                            };
+                            if ui
+                                .add_sized(
+                                    [110.0, 24.0],
+                                    egui::Button::new("🔁 Note Repeat").fill(nr_fill),
+                                )
+                                .on_hover_text("Tant qu'un pad est tenu (touche, souris ou MIDI), il se répète au rythme choisi")
+                                .clicked()
+                            {
+                                self.set_note_repeat(!self.note_repeat);
+                            }
+                            let mut rate = self.repeat_rate;
+                            egui::ComboBox::from_id_salt("repeat-rate")
+                                .width(60.0)
+                                .selected_text(rate.label())
+                                .show_ui(ui, |ui| {
+                                    for q in Quantize::ALL.into_iter().filter(|q| *q != Quantize::Off) {
+                                        ui.selectable_value(&mut rate, q, q.label());
+                                    }
+                                });
+                            if rate != self.repeat_rate {
+                                self.repeat_rate = rate;
+                                self.ctrl.send(Command::SetRepeatRate(rate.ticks()));
+                            }
+                            ui.separator();
+                            if ui
+                                .checkbox(&mut self.song_mode, "Mode Song")
+                                .on_hover_text("Enchaîner les séquences dans l'ordre de l'onglet « Song »")
+                                .changed()
+                            {
+                                self.push_arrangement();
+                            }
+                        });
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            ui.label("Machine");
+                            let before = self.machine;
+                            egui::ComboBox::from_id_salt("machine")
+                                .selected_text(self.machine.label())
+                                .show_ui(ui, |ui| {
+                                    for m in Machine::ALL {
+                                        ui.selectable_value(&mut self.machine, m, m.label())
+                                            .on_hover_text(m.summary());
+                                    }
+                                })
+                                .response
+                                .on_hover_text(self.machine.summary());
+                            if self.machine != before {
+                                self.swing = self.machine.clock().snap_swing(self.swing);
+                                self.ctrl.send(Command::SetMachine(self.machine));
+                                self.ctrl.send(Command::SetSwing(self.swing));
+                                if self.colour_on {
+                                    self.reprepare_all();
+                                }
+                                self.status = format!(
+                                    "Machine : {} ({})",
+                                    self.machine.label(),
+                                    self.machine.summary()
+                                );
+                            }
+                            if ui
+                                .checkbox(&mut self.colour_on, "Couleur")
+                                .on_hover_text("Son de la machine choisie ; décoché = son d'origine")
+                                .changed()
+                            {
+                                self.reprepare_all();
+                            }
+                            ui.separator();
+                            ui.label("Skin");
+                            for sk in Skin::ALL {
+                                if ui.selectable_label(self.skin == sk, sk.label()).clicked() && self.skin != sk {
+                                    self.skin = sk;
+                                    sk.apply(ui.ctx());
+                                    sk.save();
+                                }
+                            }
+                        });
+                    });
                 });
-            if rate != self.repeat_rate {
-                self.repeat_rate = rate;
-                self.ctrl.send(Command::SetRepeatRate(rate.ticks()));
-            }
-            ui.separator();
-            ui.label("Tempo");
-            if ui
-                .add(
-                    egui::DragValue::new(&mut self.bpm)
-                        .range(30.0..=300.0)
-                        .speed(0.5)
-                        .suffix(" BPM"),
-                )
-                .changed()
-            {
-                self.ctrl.send(Command::SetTempo(self.bpm));
-            }
-            ui.separator();
-            ui.label("Swing");
-            let clock = self.machine.clock();
-            let (lo, hi) = clock.swing_range();
-            if ui
-                .add(
-                    egui::Slider::new(&mut self.swing, lo..=hi)
-                        .step_by(1.0)
-                        .suffix(" %"),
-                )
-                .on_hover_text(match clock.swing_steps {
-                    Some(_) => "SP-1200 : 50, 54, 58, 63, 67 ou 71 %",
-                    None => "De 50 % (droit) à 75 %",
-                })
-                .changed()
-            {
-                self.swing = clock.snap_swing(self.swing);
-                self.ctrl.send(Command::SetSwing(self.swing));
-            }
-            ui.separator();
-            if ui
-                .checkbox(&mut self.song_mode, "Mode Song")
-                .on_hover_text("Enchaîner les séquences dans l'ordre de l'onglet « Song »")
-                .changed()
-            {
-                self.push_arrangement();
-            }
-            ui.separator();
-            ui.label("Machine");
-            let before = self.machine;
-            egui::ComboBox::from_id_salt("machine")
-                .selected_text(self.machine.label())
-                .show_ui(ui, |ui| {
-                    for m in Machine::ALL {
-                        ui.selectable_value(&mut self.machine, m, m.label())
-                            .on_hover_text(m.summary());
-                    }
-                })
-                .response
-                .on_hover_text(self.machine.summary());
-            if self.machine != before {
-                self.swing = self.machine.clock().snap_swing(self.swing);
-                self.ctrl.send(Command::SetMachine(self.machine));
-                self.ctrl.send(Command::SetSwing(self.swing));
-                if self.colour_on {
-                    self.reprepare_all();
-                }
-                self.status = format!("Machine : {} ({})", self.machine.label(), self.machine.summary());
-            }
-            if ui
-                .checkbox(&mut self.colour_on, "Couleur")
-                .on_hover_text("Son de la machine choisie ; décoché = son d'origine")
-                .changed()
-            {
-                self.reprepare_all();
-            }
-        });
+            });
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
             if ui.button("📁 Ouvrir un projet").clicked() {
                 if let Some(p) = rfd::FileDialog::new()
@@ -1777,6 +1884,7 @@ impl App {
     /// Grille de la séquence courante. La résolution suit la quantification ; les notes hors
     /// grille sont marquées d'un trait à leur position exacte.
     fn grid_ui(&mut self, ui: &mut egui::Ui) {
+        let pal = self.skin.palette();
         const ROW_H: f32 = 26.0;
         const HEADER_H: f32 = 18.0;
         let rows = self.visible_rows.min(NUM_PADS);
@@ -1840,9 +1948,9 @@ impl App {
                         for c in first..last {
                             let x = rect.left() + c as f32 * cell;
                             let shade = if (c / cols_per_beat).is_multiple_of(2) {
-                                Color32::from_gray(52)
+                                pal.cell
                             } else {
-                                Color32::from_gray(40)
+                                pal.cell_alt
                             };
                             painter.rect_filled(
                                 egui::Rect::from_min_size(

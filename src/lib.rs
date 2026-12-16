@@ -27,3 +27,6 @@ pub mod midi;
 
 #[cfg(feature = "gui")]
 pub mod recorder;
+
+#[cfg(feature = "gui")]
+pub mod skin;
