@@ -24,6 +24,8 @@
     <string>public.app-category.music</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>MPC Sampler enregistre le son joué par le Mac pour en faire un sample.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>MPC Sampler enregistre le son de l'entrée choisie pour en faire un sample.</string>
 </dict>

@@ -1,10 +1,14 @@
-//! Enregistrement d'un sample depuis une entrée audio (micro, carte son, ou BlackHole pour capter le son du Mac).
+//! Enregistrement d'un sample depuis une entrée audio (micro, carte son) ou depuis le son
+//! du Mac lui-même (macOS 14.6 et plus : capture intégrée, sans BlackHole).
 
 use anyhow::{anyhow, Context, Result};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample as _, SizedSample};
 
-/// Noms des entrées audio disponibles (l'entrée par défaut en premier).
+/// Entrée spéciale : ce qui sort des haut-parleurs du Mac (capture Core Audio de macOS 14.6+).
+pub const SYSTEM_AUDIO: &str = "🔊 Son du Mac (tout ce qui est joué)";
+
+/// Noms des entrées audio disponibles (l'entrée par défaut en premier, puis le son du Mac).
 pub fn input_names() -> Vec<String> {
     let host = cpal::default_host();
     let default = host.default_input_device().map(|d| d.to_string());
@@ -15,6 +19,9 @@ pub fn input_names() -> Vec<String> {
     if let Some(def) = default {
         names.retain(|n| *n != def);
         names.insert(0, def);
+    }
+    if cfg!(target_os = "macos") && host.default_output_device().is_some() {
+        names.insert(names.len().min(1), SYSTEM_AUDIO.to_string());
     }
     names
 }
@@ -36,6 +43,19 @@ impl Recording {
     /// Démarre l'enregistrement sur l'entrée `name` (ou l'entrée par défaut si `None`).
     pub fn start(name: Option<&str>, threshold: f32) -> Result<Self> {
         let host = cpal::default_host();
+        if name == Some(SYSTEM_AUDIO) {
+            // Ouvrir en entrée la sortie par défaut : cpal crée alors un « tap » Core Audio
+            // qui enregistre tout ce que le Mac joue (le son continue d'aller aux haut-parleurs).
+            let device = host
+                .default_output_device()
+                .ok_or_else(|| anyhow!("aucune sortie audio"))?;
+            let supported = device
+                .default_output_config()
+                .context("configuration de la sortie audio")?;
+            return Self::open(&device, supported, threshold).context(
+                "capture du son du Mac impossible (macOS 14.6 ou plus, et autorisation « Enregistrement audio du système » dans Réglages › Confidentialité)",
+            );
+        }
         let device = match name {
             Some(n) => host
                 .input_devices()?
@@ -48,16 +68,24 @@ impl Recording {
         let supported = device
             .default_input_config()
             .context("configuration de l'entrée audio")?;
+        Self::open(&device, supported, threshold)
+    }
+
+    fn open(
+        device: &cpal::Device,
+        supported: cpal::SupportedStreamConfig,
+        threshold: f32,
+    ) -> Result<Self> {
         let sample_rate = supported.sample_rate();
         let channels = supported.channels() as usize;
         let config = supported.config();
         // 4 secondes de marge entre le thread audio et l'interface.
         let (tx, rx) = rtrb::RingBuffer::new(sample_rate as usize * 4);
         let stream = match supported.sample_format() {
-            cpal::SampleFormat::F32 => build::<f32>(&device, config, channels, tx)?,
-            cpal::SampleFormat::I16 => build::<i16>(&device, config, channels, tx)?,
-            cpal::SampleFormat::I32 => build::<i32>(&device, config, channels, tx)?,
-            cpal::SampleFormat::U16 => build::<u16>(&device, config, channels, tx)?,
+            cpal::SampleFormat::F32 => build::<f32>(device, config, channels, tx)?,
+            cpal::SampleFormat::I16 => build::<i16>(device, config, channels, tx)?,
+            cpal::SampleFormat::I32 => build::<i32>(device, config, channels, tx)?,
+            cpal::SampleFormat::U16 => build::<u16>(device, config, channels, tx)?,
             other => return Err(anyhow!("format d'entrée non géré : {other:?}")),
         };
         stream.play().context("démarrage de l'enregistrement")?;

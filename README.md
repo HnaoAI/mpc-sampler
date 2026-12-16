@@ -74,6 +74,12 @@ La fenêtre s'ouvre avec le kit de batterie acoustique et une boucle d'exemple.
 
 ### Enregistrer le son du Mac (navigateur, lecteur…)
 
+Avec macOS 14.6 ou plus récent, choisissez l'entrée **🔊 Son du Mac** dans l'onglet 🎙 : l'app enregistre tout
+ce que joue le Mac, sans rien installer (le son continue de sortir des haut-parleurs). La première fois, macOS
+demande l'autorisation « Enregistrement audio du système » (Réglages Système › Confidentialité et sécurité).
+
+Sur un macOS plus ancien :
+
 1. Installez [BlackHole 2ch](https://github.com/ExistentialAudio/BlackHole) (gratuit).
 2. Ouvrez **Configuration audio et MIDI**, cliquez sur **+** › **Créer un périphérique à sorties multiples**,
    cochez vos haut-parleurs (ou casque) et **BlackHole 2ch**.
