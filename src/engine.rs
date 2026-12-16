@@ -120,6 +120,8 @@ pub enum Command {
     /// Arrête la lecture sans revenir au début : `Play` repart du même endroit.
     Pause,
     Stop,
+    /// Écoute d'un son hors pads (stems d'un morceau…), sans effets ; `None` l'arrête.
+    Preview(Option<Arc<Sample>>),
 }
 
 /// Côté contrôle : envoie des commandes au moteur.
@@ -199,6 +201,8 @@ pub struct Engine {
     reverb: Reverb,
     delay: Delay,
     pub master_gain: f32,
+    /// Son en écoute ([`Command::Preview`]) et position de lecture.
+    preview: Option<(Arc<Sample>, usize)>,
 }
 
 impl Engine {
@@ -238,6 +242,7 @@ impl Engine {
             reverb: Reverb::new(sample_rate),
             delay: Delay::new(sample_rate),
             master_gain: 0.7,
+            preview: None,
         }
     }
 
@@ -475,6 +480,7 @@ impl Engine {
                     Command::Play => self.play(),
                     Command::Pause => self.pause(),
                     Command::Stop => self.stop(),
+                    Command::Preview(p) => self.preview = p.map(|s| (s.clone(), s.start)),
                 }
             }
         }
@@ -603,6 +609,14 @@ impl Engine {
             let (dl, dr) = self.delay.process(del_in, delay_samples, fx.delay_feedback);
             l += rl * fx.reverb_level + dl * fx.delay_level;
             r += rr * fx.reverb_level + dr * fx.delay_level;
+            if let Some((s, pos)) = self.preview.as_mut() {
+                if *pos < s.end {
+                    let x = s.data[*pos];
+                    l += x;
+                    r += x;
+                    *pos += 1;
+                }
+            }
             let (yl, yr) = (
                 soft_clip(l * self.master_gain),
                 soft_clip(r * self.master_gain),
@@ -756,6 +770,27 @@ mod tests {
     }
 
     #[test]
+    fn preview_plays_outside_the_pads_and_stops() {
+        let mut e = Engine::new(1000);
+        e.master_gain = 1.0;
+        let mut c = e.controller();
+        let s = Arc::new(Sample::new("stem", vec![0.5; 4]));
+        assert!(c.send(Command::Preview(Some(s))));
+        let mut out = vec![0.0; 12];
+        e.process(&mut out, 2);
+        // 4 échantillons à 0,5 sur les deux canaux, puis le silence.
+        assert!(out[..8].iter().all(|&x| (x - soft_clip(0.5)).abs() < 1e-6));
+        assert!(out[8..].iter().all(|&x| x == 0.0));
+        let s = Arc::new(Sample::new("stem", vec![0.5; 100]));
+        assert!(c.send(Command::Preview(Some(s))));
+        e.process(&mut out, 2);
+        assert!(out[0] > 0.1);
+        assert!(c.send(Command::Preview(None)));
+        e.process(&mut out, 2);
+        assert!(out.iter().all(|&x| x == 0.0));
+    }
+
+    #[test]
     fn region_and_loop_playback() {
         let mut e = Engine::new(1000);
         e.master_gain = 1.0;
@@ -850,12 +885,18 @@ mod tests {
         });
         e.set_pattern(s);
         let mut c = e.controller();
-        c.send(Command::SetMute { pad: 0, muted: true });
+        c.send(Command::SetMute {
+            pad: 0,
+            muted: true,
+        });
         c.send(Command::Play);
         let mut out = vec![0.0f32; 2 * 384 * 50];
         e.process(&mut out, 2);
         assert!(onsets(&out).is_empty());
-        c.send(Command::Trigger { pad: 0, velocity: 127 });
+        c.send(Command::Trigger {
+            pad: 0,
+            velocity: 127,
+        });
         let mut out = vec![0.0f32; 2 * 100];
         e.process(&mut out, 2);
         assert_eq!(onsets(&out), vec![0]);

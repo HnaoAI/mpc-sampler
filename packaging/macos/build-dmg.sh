@@ -9,7 +9,8 @@ DMG="target/macos/MPC-Sampler-${VERSION}.dmg"
 
 rustup target add aarch64-apple-darwin
 export MACOSX_DEPLOYMENT_TARGET=11.0
-cargo build --release --target aarch64-apple-darwin
+# Avec la séparation en stems (HT-Demucs, ONNX Runtime + Core ML, lié en statique).
+cargo build --release --target aarch64-apple-darwin --features stems
 
 rm -rf target/macos && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp target/aarch64-apple-darwin/release/mpc-sampler "$APP/Contents/MacOS/mpc-sampler"

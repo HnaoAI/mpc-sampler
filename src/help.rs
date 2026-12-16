@@ -247,7 +247,32 @@ En haut : « Gris anthracite », « Noir » ou « Clair ». Le skin, la machine 
 - Le bouton ⟳ à côté de la version relance la recherche.",
     },
     Chapter {
-        title: "15. Raccourcis clavier",
+        title: "15. Séparer un morceau en stems",
+        body: "L'onglet « ✂ Stems » (en bas) sépare un morceau en 4 pistes : voix, batterie, basse et autres. Pratique pour récupérer un break de batterie, une ligne de basse ou une voix a cappella.
+
+# Séparer
+- Clique sur « 📂 Choisir un morceau… » : WAV, AIFF, MP3, FLAC, OGG ou M4A.
+- Clique sur « ✂ Séparer en 4 stems ». La barre montre l'avancement : compte environ 12 s par minute de musique sur un Mac M3.
+- Pendant le calcul, tu peux continuer à jouer et à éditer : la séparation tourne à part.
+
+# Écouter et poser sur les pads
+- Chaque stem a sa forme d'onde : « ▶ Écouter » (ou un clic sur la forme d'onde) le fait entendre, « ■ Arrêter » le coupe.
+- Choisis le pad de chaque stem dans sa liste « Pad ». Par défaut, ce sont les 4 premiers pads libres.
+- « ⬇ Poser les 4 stems sur les pads… » les charge : une pastille de couleur apparaît devant leur nom dans la grille. Ensuite, découpe-les comme n'importe quel son (chapitre 8).
+- « ⬇ Exporter… » enregistre un stem en WAV, AIFF, FLAC ou MP3.
+
+# Où sont les fichiers
+Les 4 stems sont rangés dans Musique › MPC Sampler › Stems › « nom du morceau - stems ». Clique sur le chemin affiché pour ouvrir le dossier dans le Finder.
+
+# Premier usage
+- Le modèle de séparation (HT-Demucs, environ 200 Mo) se télécharge une seule fois, avec sa propre barre de progression. Il faut une connexion Internet pour cette fois-là.
+- La toute première séparation prend aussi une trentaine de secondes de plus : le Mac prépare le modèle pour sa puce.
+- Pendant le calcul, l'app utilise 4 à 5 Go de mémoire.
+
+> La séparation n'est pas parfaite : un peu de batterie peut rester dans « autres », ou de la grosse caisse dans « basse ». Écoute avant de poser.",
+    },
+    Chapter {
+        title: "16. Raccourcis clavier",
         body: "# Lecture
 - Espace : lecture / arrêt (depuis la pause : reprise)
 
@@ -300,7 +325,7 @@ mod tests {
 
     #[test]
     fn chapters_are_numbered_in_order_and_not_empty() {
-        assert_eq!(CHAPTERS.len(), 15);
+        assert_eq!(CHAPTERS.len(), 16);
         for (i, c) in CHAPTERS.iter().enumerate() {
             assert!(c.title.starts_with(&format!("{}. ", i + 1)), "{}", c.title);
             assert!(c.body.trim().len() > 100, "{}", c.title);
