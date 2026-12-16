@@ -2058,7 +2058,7 @@ impl App {
                                 egui::Align2::LEFT_CENTER,
                                 format!("{}", c / cols_per_bar + 1),
                                 egui::FontId::proportional(12.0),
-                                Color32::from_gray(210),
+                                pal.text,
                             );
                         } else if c % cols_per_beat == 0 && cell * cols_per_beat as f32 >= 24.0 {
                             painter.text(
@@ -2066,7 +2066,7 @@ impl App {
                                 egui::Align2::LEFT_CENTER,
                                 format!(".{}", (c % cols_per_bar) / cols_per_beat + 1),
                                 egui::FontId::proportional(10.0),
-                                Color32::GRAY,
+                                pal.text_dim,
                             );
                         }
                     }
