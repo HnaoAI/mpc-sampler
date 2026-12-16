@@ -1846,9 +1846,9 @@ impl App {
         });
         ui.add_space(6.0);
         ui.label(egui::RichText::new(
-            "Pour enregistrer le son du Mac (navigateur, lecteur de musique…) : installez BlackHole 2ch, \
-             puis dans Configuration audio et MIDI, créez un « périphérique à sorties multiples » (haut-parleurs + BlackHole) \
-             et choisissez-le comme sortie du Mac. Ici, choisissez « BlackHole 2ch » comme entrée.",
+            "Pour enregistrer le son du Mac (navigateur, lecteur de musique…) : choisissez l'entrée « 🔊 Son du Mac » \
+             (macOS 14.6 ou plus ; macOS demande l'autorisation la première fois). Sur un macOS plus ancien : \
+             BlackHole 2ch et un « périphérique à sorties multiples » (Configuration audio et MIDI).",
         ).weak());
     }
 
