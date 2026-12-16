@@ -170,6 +170,9 @@ pub struct App {
     held: [bool; NUM_PADS],
     mouse_repeat: Option<usize>,
     wheel_acc: f32,
+    knob_wheel_acc: f32,
+    /// Note réglée par la molette de vélocité : (séquence, pad, début, fin de la case).
+    vel_target: Option<(usize, usize, u32, u32)>,
     /// Décalage horizontal à appliquer à la grille (suivi de la tête de lecture).
     grid_scroll: Option<f32>,
     midi_out: MidiOut,
@@ -274,6 +277,8 @@ impl App {
             held: [false; NUM_PADS],
             mouse_repeat: None,
             wheel_acc: 0.0,
+            knob_wheel_acc: 0.0,
+            vel_target: None,
             grid_scroll: None,
             midi_out,
             midi_out_names: midi::output_names(),
@@ -2092,11 +2097,14 @@ impl App {
                         let accent = resp.secondary_clicked()
                             || (resp.clicked() && ui.input(|i| i.modifiers.shift));
                         let dv = self.default_velocity;
+                        let cur = self.current;
                         let seq = self.seq_mut();
+                        let mut placed = false;
                         if accent {
                             seq.remove_in(pad, t0, t1);
                             if v != 127 {
                                 seq.add(Note { tick: t0, pad, velocity: 127 });
+                                placed = true;
                             }
                             changed = true;
                         } else if resp.clicked() {
@@ -2104,8 +2112,13 @@ impl App {
                                 seq.remove_in(pad, t0, t1);
                             } else {
                                 seq.add(Note { tick: t0, pad, velocity: dv });
+                                placed = true;
                             }
                             changed = true;
+                        }
+                        if placed {
+                            // La molette de vélocité suit la note qu'on vient de poser.
+                            self.vel_target = Some((cur, pad, t0, t1));
                         }
                     }
                     if let Some((pad, t0)) = resp.hover_pos().and_then(cell_at) {
@@ -2120,6 +2133,7 @@ impl App {
                                 if steps != 0.0 {
                                     self.wheel_acc -= steps * 12.0;
                                     self.seq_mut().nudge_velocity(pad, t0, t1, steps as i32 * 4);
+                                    self.vel_target = Some((self.current, pad, t0, t1));
                                     changed = true;
                                 }
                             }
@@ -2141,6 +2155,61 @@ impl App {
 }
 
 impl App {
+    /// Molette de vélocité : règle la dernière note posée ou réglée dans la grille, sinon la
+    /// vélocité des nouvelles notes.
+    fn velocity_knob_ui(&mut self, ui: &mut egui::Ui) {
+        let pal = self.skin.palette();
+        // La note visée existe-t-elle encore ?
+        if let Some((s, pad, t0, t1)) = self.vel_target {
+            let alive = s == self.current
+                && self.sequences.get(s).is_some_and(|q| q.velocity_in(pad, t0, t1) > 0);
+            if !alive {
+                self.vel_target = None;
+            }
+        }
+        let skin = self.skin;
+        egui::Frame::new()
+            .fill(pal.well)
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(egui::Margin::symmetric(6, 6))
+            .show(ui, |ui| {
+                ui.set_max_height(87.0);
+                match self.vel_target {
+                Some((_, pad, t0, t1)) => {
+                    let mut v = self.seq().velocity_in(pad, t0, t1);
+                    let bar = t0 / (PPQN * 4) + 1;
+                    let beat = (t0 % (PPQN * 4)) / PPQN + 1;
+                    let caption = format!("Pad {} · {bar}.{beat}", pad + 1);
+                    let (resp, changed) =
+                        skin::velocity_knob(ui, skin, &mut v, &caption, &mut self.knob_wheel_acc);
+                    resp.on_hover_text(
+                        "Vélocité de la note choisie : glisser, molette ou trackpad. Poser une note ou tourner la molette sur une note la choisit.",
+                    );
+                    if changed {
+                        let old = self.seq().velocity_in(pad, t0, t1) as i32;
+                        self.seq_mut().nudge_velocity(pad, t0, t1, v as i32 - old);
+                        self.push_arrangement();
+                    }
+                }
+                None => {
+                    let mut v = self.default_velocity;
+                    let (resp, changed) = skin::velocity_knob(
+                        ui,
+                        skin,
+                        &mut v,
+                        "Nouvelles notes",
+                        &mut self.knob_wheel_acc,
+                    );
+                    resp.on_hover_text(
+                        "Vélocité des nouvelles notes : glisser, molette ou trackpad. Pose une note pour la régler ensuite.",
+                    );
+                    if changed {
+                        self.default_velocity = v;
+                    }
+                }
+            }});
+    }
+
     /// Numéro de version (en bas à droite) et bouton de recherche de mise à jour.
     fn version_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
@@ -2377,7 +2446,7 @@ impl eframe::App for App {
             ui.separator();
             // La grille prend la hauteur dont elle a besoin (défilement au-delà) et les
             // touches de transport se placent juste en dessous, centrées.
-            const KEYS_HEIGHT: f32 = 96.0;
+            const KEYS_HEIGHT: f32 = 100.0;
             egui::ScrollArea::vertical()
                 .id_salt("grid-v")
                 .auto_shrink([false, true])
@@ -2386,9 +2455,13 @@ impl eframe::App for App {
             ui.add_space(4.0);
             ui.vertical_centered(|ui| {
                 ui.allocate_ui_with_layout(
-                    egui::vec2(380.0, 80.0),
-                    egui::Layout::top_down(egui::Align::Center),
-                    |ui| self.transport_keys(ui),
+                    egui::vec2(500.0, 96.0),
+                    egui::Layout::left_to_right(egui::Align::Min),
+                    |ui| {
+                        self.transport_keys(ui);
+                        ui.add_space(10.0);
+                        self.velocity_knob_ui(ui);
+                    },
                 );
             });
         });
