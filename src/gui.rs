@@ -2327,27 +2327,27 @@ impl eframe::App for App {
                     .id_salt("editor-scroll")
                     .show(ui, |ui| self.editor_ui(ui));
             });
-        egui::Panel::bottom("transport-keys").show(ui, |ui| {
-            ui.add_space(6.0);
+        egui::CentralPanel::default().show(ui, |ui| {
+            self.transport_ui(ui);
+            ui.separator();
+            self.sequence_bar(ui);
+            ui.separator();
+            // La grille prend la hauteur dont elle a besoin (défilement au-delà) et les
+            // touches de transport se placent juste en dessous, centrées.
+            const KEYS_HEIGHT: f32 = 96.0;
+            egui::ScrollArea::vertical()
+                .id_salt("grid-v")
+                .auto_shrink([false, true])
+                .max_height((ui.available_height() - KEYS_HEIGHT).max(120.0))
+                .show(ui, |ui| self.grid_ui(ui));
+            ui.add_space(4.0);
             ui.vertical_centered(|ui| {
-                // Largeur fixe pour que le bloc des 4 touches soit centré.
                 ui.allocate_ui_with_layout(
                     egui::vec2(380.0, 80.0),
                     egui::Layout::top_down(egui::Align::Center),
                     |ui| self.transport_keys(ui),
                 );
             });
-            ui.add_space(6.0);
-        });
-        egui::CentralPanel::default().show(ui, |ui| {
-            self.transport_ui(ui);
-            ui.separator();
-            self.sequence_bar(ui);
-            ui.separator();
-            egui::ScrollArea::vertical()
-                .id_salt("grid-v")
-                .auto_shrink([false, false])
-                .show(ui, |ui| self.grid_ui(ui));
         });
         if self.playing {
             ctx.request_repaint();
