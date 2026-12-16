@@ -70,7 +70,10 @@ impl Updater {
 
     /// Cherche une nouvelle version en arrière-plan.
     pub fn check(&self, ctx: &egui::Context) {
-        if matches!(self.state(), UpdateState::Checking | UpdateState::Downloading(_)) {
+        if matches!(
+            self.state(),
+            UpdateState::Checking | UpdateState::Downloading(_)
+        ) {
             return;
         }
         self.set(UpdateState::Checking, ctx);
@@ -193,7 +196,8 @@ pub fn can_install() -> std::result::Result<PathBuf, &'static str> {
     if !cfg!(target_os = "macos") {
         return Err("la mise à jour automatique n'existe que sur Mac");
     }
-    let bundle = current_bundle().ok_or("l'application ne tourne pas depuis « MPC Sampler.app »")?;
+    let bundle =
+        current_bundle().ok_or("l'application ne tourne pas depuis « MPC Sampler.app »")?;
     if bundle.to_string_lossy().contains("AppTranslocation") {
         return Err("glisse d'abord MPC Sampler dans le dossier Applications, puis relance-le");
     }
@@ -201,7 +205,9 @@ pub fn can_install() -> std::result::Result<PathBuf, &'static str> {
 }
 
 fn run(cmd: &mut Command, what: &str) -> Result<()> {
-    let st = cmd.status().with_context(|| format!("{what} : commande introuvable"))?;
+    let st = cmd
+        .status()
+        .with_context(|| format!("{what} : commande introuvable"))?;
     if !st.success() {
         bail!("{what} a échoué");
     }
@@ -214,7 +220,9 @@ fn install(release: &Release) -> Result<()> {
         .zip_url
         .as_deref()
         .context("cette version n'a pas d'archive pour Mac")?;
-    let parent = bundle.parent().context("dossier de l'application introuvable")?;
+    let parent = bundle
+        .parent()
+        .context("dossier de l'application introuvable")?;
     // Dossier de travail sur le même disque que l'application, pour pouvoir la remplacer
     // par un simple renommage.
     let work = parent.join(format!(".mpc-sampler-update-{}", std::process::id()));
@@ -232,7 +240,11 @@ fn install(release: &Release) -> Result<()> {
         )?;
         let unpacked = work.join("unpacked");
         run(
-            Command::new("ditto").arg("-x").arg("-k").arg(&zip).arg(&unpacked),
+            Command::new("ditto")
+                .arg("-x")
+                .arg("-k")
+                .arg(&zip)
+                .arg(&unpacked),
             "la décompression",
         )?;
         let new_app = find_app(&unpacked).context("archive sans application")?;

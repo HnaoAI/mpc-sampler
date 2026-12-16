@@ -30,7 +30,7 @@ Un kit de batterie acoustique est déjà chargé : chaque ligne du séquenceur e
 
 # Faire une boucle à partir d'un son
 - Charge un morceau ou un break sur un pad, puis regarde « Tempo du son » au-dessus de la forme d'onde.
-- « ⇥ Appliquer au projet » met le séquenceur au même tempo.
+- « ⇥ Appliquer au projet » met le séquenceur au même tempo. À l'inverse, « ⇤ Caler le son sur le projet » met le son au tempo du séquenceur, sans changer sa hauteur.
 - « ⟲ 1 mesure » ou « ⟲ 2 mesures » découpe une boucle exacte ; ajuste DÉBUT et FIN à la souris si besoin (chapitre 8).",
     },
     Chapter {
@@ -97,6 +97,7 @@ Clique sur le nom du son au début de sa ligne. L'éditeur du bas affiche alors 
 - Les coups sont calés sur la grille choisie : 1/8, 1/8 T (triolets), 1/16, 1/16 T, 1/32.
 - « Aucune » : les coups sont gardés tels que tu les as joués, au tick près (96 par noire, comme la MPC60).
 - Le bouton « Quantifier » recale après coup toutes les notes de la séquence sur la grille choisie.
+- Pour changer le tempo d'un sample sans changer sa hauteur, ce n'est pas la quantification : voir « ⇤ Caler le son sur le projet » (chapitre 8).
 
 # Note Repeat
 Active « 🔁 Note Repeat » et choisis une valeur (1/16 par exemple). Tant que tu tiens un pad, il se répète à ce rythme, calé sur le tempo. Pratique pour les roulements de charleston. En enregistrement, les répétitions s'inscrivent dans la séquence.",
@@ -146,6 +147,17 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 - Si le sample a été fait au tempo du projet (export de l'app, enregistrement du son du Mac pendant la lecture), il est normal de retrouver le même chiffre.
 - Sur un son sans rythme (nappe tenue, coup isolé, voix) ou une zone trop courte, l'app affiche « introuvable » plutôt que d'inventer un tempo : il faut au moins quatre coups réguliers. « Boucle auto » se cale alors sur le tempo du projet, et l'indique.
 - Le tempo du son apparaît depuis la version 0.1.10 (numéro en haut à droite).
+
+# Caler le son sur le tempo du projet (étirement)
+- « ⇤ Caler le son sur le projet » fait l'inverse d'« Appliquer au projet » : le tempo du projet ne bouge pas, c'est le son qui accélère ou ralentit jusqu'à ce tempo, sans changer de hauteur (une caisse claire garde le même ton, une voix ne devient ni grave ni aiguë). Le bouton montre le tempo du son et celui visé.
+- Ce n'est pas « Quantifier » : quantifier recale les coups du séquenceur sur la grille ; ici, c'est l'enregistrement lui-même qui est étiré ou resserré (en anglais : « time-stretch »).
+- Tout le son est étiré, pas seulement la zone : DÉBUT et FIN suivent, et les tranches d'un même son découpé (« Découper la zone en ») sont étirées ensemble.
+- Fais d'abord confiance au tempo affiché : s'il est au double ou à la moitié du vrai, corrige avec ×2 ou ÷2 avant de caler, sinon le son serait étiré deux fois trop.
+- Qualité : jusqu'à 10 % d'écart, la différence est quasi inaudible ; jusqu'à 25 %, très bonne ; au-delà, les attaques (caisse claire, charleston) deviennent un peu moins sèches et les sons tenus peuvent sonner légèrement « métalliques ». L'info-bulle du bouton donne la qualité attendue.
+- Limite : de la moitié au double du tempo du son (par exemple de 46 à 184 BPM pour un son à 92). Au-delà, le bouton est grisé.
+- Cmd + Z rend le son d'origine. Le son étiré est gardé dans le projet : à l'enregistrement, une copie WAV est écrite dans le dossier « <projet>_sons ».
+- Sur un long morceau, le calcul peut prendre une ou deux secondes.
+- La couleur de la machine (12 bits, MPC60, SP-1200…) est appliquée après l'étirement, comme si la machine avait échantillonné le son déjà calé.
 
 # Boucle auto (1 ou 2 mesures)
 - Sous le tempo du son, « ⟲ 1 mesure » et « ⟲ 2 mesures » règlent DÉBUT et FIN sur une boucle exacte, cochent « Boucle » et zooment sur la zone. Une mesure à 4 temps dure 240 ÷ BPM secondes (2,61 s à 92 BPM).

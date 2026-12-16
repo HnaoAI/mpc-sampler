@@ -36,6 +36,7 @@ use crate::sequencer::{
     PPQN, TICKS_PER_STEP,
 };
 use crate::skin::{self, Skin, TransportKey};
+use crate::stretch;
 use crate::synth;
 use crate::tempo::{self, LoopAnchor, TempoEstimate};
 use crate::update::{self, UpdateState, Updater};
@@ -1767,6 +1768,7 @@ impl App {
         let Some((_, est, factor)) = &mut self.tempo else {
             return;
         };
+        let mut stretch_request = None;
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Tempo du son").strong());
             let Some(est) = *est else {
@@ -1849,9 +1851,109 @@ impl App {
                 self.ctrl.send(Command::SetTempo(self.bpm));
                 self.status = format!("Tempo du projet : {:.2} BPM (tempo du son)", self.bpm);
             }
+            // L'inverse : le son prend le tempo du projet, sans changer de hauteur.
+            if !applied {
+                let ratio = stretch::ratio_for(bpm, self.bpm);
+                let ok = stretch::ratio_ok(ratio);
+                let hover = if ok {
+                    format!(
+                        "Étire le son pour qu'il passe de {bpm:.1} à {:.1} BPM sans changer sa \
+                         hauteur (durée ×{ratio:.3}, qualité attendue : {}). Le tempo du projet \
+                         ne bouge pas. Cmd+Z pour annuler.",
+                        self.bpm,
+                        stretch::quality(ratio)
+                    )
+                } else {
+                    "Impossible : il faudrait plus que doubler ou diviser par deux la durée \
+                     du son. Essayez ×2 ou ÷2."
+                        .to_string()
+                };
+                if ui
+                    .add_enabled(
+                        ok,
+                        egui::Button::new(format!(
+                            "⇤ Caler le son sur le projet ({bpm:.1} → {:.1})",
+                            self.bpm
+                        )),
+                    )
+                    .on_hover_text(&hover)
+                    .on_disabled_hover_text(&hover)
+                    .clicked()
+                {
+                    stretch_request = Some((bpm, *factor));
+                }
+            }
         });
+        if let Some((from, factor)) = stretch_request {
+            self.stretch_to_project(pad, from, factor);
+            return;
+        }
         let sound_bpm = est.map(|e| e.bpm * *factor);
         self.auto_loop_ui(ui, full, sound_bpm);
+    }
+
+    /// Étire le son du pad (et des tranches qui partagent sa source) pour que sa zone passe de
+    /// `from_bpm` au tempo du projet, sans changer la hauteur. Les zones suivent l'étirement.
+    fn stretch_to_project(&mut self, pad: usize, from_bpm: f32, factor: f32) {
+        let Some(src) = self.pads[pad].source.clone() else {
+            return;
+        };
+        let ratio = stretch::ratio_for(from_bpm, self.bpm);
+        if !stretch::ratio_ok(ratio) {
+            return;
+        }
+        let t0 = Instant::now();
+        let data = stretch::stretch(&src.0, src.1, ratio);
+        let new_src = Arc::new((data, src.1));
+        let full = Arc::new(Sample::prepare(
+            &self.pads[pad].name,
+            &new_src.0,
+            new_src.1,
+            self.sample_rate,
+            self.colour_params().as_ref(),
+        ));
+        let peaks = compute_peaks(&full.data);
+        let len = full.data.len();
+        let mut count = 0;
+        for j in 0..NUM_PADS {
+            let shares = self.pads[j]
+                .source
+                .as_ref()
+                .is_some_and(|s| Arc::ptr_eq(s, &src));
+            if !shares {
+                continue;
+            }
+            let p = &mut self.pads[j];
+            p.source = Some(new_src.clone());
+            p.full = Some(full.clone());
+            p.peaks = peaks.clone();
+            // Le son n'est plus celui du fichier : le projet en gardera une copie WAV.
+            p.path = None;
+            p.end = stretch::map_position(p.end, ratio).min(len);
+            p.start = stretch::map_position(p.start, ratio).min(p.end.saturating_sub(1));
+            self.apply_region(j);
+            count += 1;
+        }
+        // Le tempo de la zone est maintenant celui du projet : on garde le ×2 / ÷2 choisi.
+        let (start, end) = (self.pads[pad].start, self.pads[pad].end);
+        let key = (pad, Arc::as_ptr(&full.data) as usize, start, end);
+        let est = (start < end)
+            .then(|| tempo::estimate_bpm(&full.data[start..end], self.sample_rate))
+            .flatten();
+        self.tempo = Some((key, est, factor));
+        self.wave_view.show(start, end);
+        let others = if count > 1 {
+            format!(" (et ses {} autres tranches)", count - 1)
+        } else {
+            String::new()
+        };
+        self.status = format!(
+            "Son du pad {}{others} calé de {from_bpm:.1} à {:.1} BPM sans changer sa hauteur \
+             (durée ×{ratio:.3}, {:.1} s de calcul). Cmd+Z pour annuler.",
+            pad + 1,
+            self.bpm,
+            t0.elapsed().as_secs_f32()
+        );
     }
 
     /// Ligne « Boucle auto » : règle DÉBUT–FIN sur 1 ou 2 mesures à 4 temps (240 / BPM secondes
@@ -3452,6 +3554,48 @@ mod tests {
         assert_eq!(relative_to(&f, &dir), "sons/a.wav");
         assert_eq!(safe_name("Caisse claire/2"), "Caisse_claire_2");
         assert_eq!(safe_name(""), "son");
+    }
+
+    /// « Caler le son sur le projet » : le son et ses tranches sont étirés, les zones suivent,
+    /// le tempo du projet ne bouge pas et Cmd+Z rend le son d'origine.
+    /// Demande une sortie audio : `cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn stretch_to_project_follows_slices_and_undoes() {
+        let mut app = App::new(None, egui::Context::default()).unwrap();
+        // Un clic toutes les 0,5 s pendant 8 s : 120 BPM.
+        let sr = 44_100;
+        let mut clicks = vec![0.0f32; sr as usize * 8];
+        for k in 0..16 {
+            for i in 0..400 {
+                clicks[k * sr as usize / 2 + i] = (1.0 - i as f32 / 400.0) * 0.8;
+            }
+        }
+        app.set_source(0, "clics".into(), clicks, sr);
+        app.selected = 0;
+        app.chop(vec![0, app.pads[0].end / 2]);
+        let before = app.snapshot();
+        let (len0, mid0) = (
+            app.pads[0].full.as_ref().unwrap().data.len(),
+            app.pads[1].start,
+        );
+        app.bpm = 100.0;
+        app.stretch_to_project(0, 120.0, 1.0);
+        let len1 = app.pads[0].full.as_ref().unwrap().data.len();
+        assert!((len1 as f64 / len0 as f64 - 1.2).abs() < 0.001);
+        assert!(same_arc(&app.pads[0].source, &app.pads[1].source));
+        assert_eq!(app.pads[1].start, stretch::map_position(mid0, 1.2));
+        assert!(app.pads[0].path.is_none());
+        assert_eq!(app.bpm, 100.0);
+        let (s, e) = (app.pads[0].start, app.pads[0].end);
+        let est = tempo::estimate_bpm(
+            &app.pads[0].full.as_ref().unwrap().data[s..e],
+            app.sample_rate,
+        )
+        .unwrap();
+        assert!((est.bpm - 100.0).abs() < 1.0, "{}", est.bpm);
+        app.restore(before);
+        assert_eq!(app.pads[0].full.as_ref().unwrap().data.len(), len0);
     }
 
     /// Aller-retour complet d'un projet. Demande une sortie audio : `cargo test -- --ignored`.

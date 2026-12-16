@@ -6,6 +6,7 @@
 //! - [`engine`] : voix, mixage et transport, appelé par le thread audio.
 //! - [`machine`] : MPC60, SP-1200, MPC3000 (couleur, polyphonie, horloge).
 //! - `stems` (feature `stems`) : séparation voix / batterie / basse / autres (HT-Demucs).
+//! - [`stretch`] : étirement temporel (changer le tempo d'un son sans changer sa hauteur).
 //! - [`synth`] : petite batterie synthétique pour tester sans samples.
 
 pub mod dsp;
@@ -17,6 +18,7 @@ pub mod sample;
 pub mod sequencer;
 #[cfg(feature = "stems")]
 pub mod stems;
+pub mod stretch;
 pub mod synth;
 pub mod tempo;
 

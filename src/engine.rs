@@ -850,12 +850,18 @@ mod tests {
         });
         e.set_pattern(s);
         let mut c = e.controller();
-        c.send(Command::SetMute { pad: 0, muted: true });
+        c.send(Command::SetMute {
+            pad: 0,
+            muted: true,
+        });
         c.send(Command::Play);
         let mut out = vec![0.0f32; 2 * 384 * 50];
         e.process(&mut out, 2);
         assert!(onsets(&out).is_empty());
-        c.send(Command::Trigger { pad: 0, velocity: 127 });
+        c.send(Command::Trigger {
+            pad: 0,
+            velocity: 127,
+        });
         let mut out = vec![0.0f32; 2 * 100];
         e.process(&mut out, 2);
         assert_eq!(onsets(&out), vec![0]);
