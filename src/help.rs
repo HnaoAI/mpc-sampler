@@ -109,6 +109,7 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 - ＋ crée une séquence vide ; le bouton juste à côté copie la séquence courante dans une nouvelle.
 - Le champ texte donne un nom à la séquence.
 - « Mesures » : de 1 à 64 mesures.
+- Un son plus long que la séquence repart au début à chaque tour de boucle. Une ligne orange le signale sous la barre : « ⟷ Séquence à N mesures » allonge la séquence à la durée du son (zone DÉBUT–FIN), qui joue alors en entier puis repart sur le temps. Les autres pistes sont recopiées sur les nouvelles mesures (Cmd+Z annule).
 - « 🗑 Effacer » vide la séquence (Cmd+Z la récupère).
 
 # Le mode Song (onglet « 🎼 Song »)

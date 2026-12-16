@@ -861,6 +861,48 @@ mod tests {
         assert_eq!(onsets(&out), vec![0]);
     }
 
+    /// Non-régression : un son plus long que la séquence était relancé au début à chaque tour,
+    /// par-dessus sa propre suite. Une fois la séquence calée sur sa durée, il joue en entier.
+    #[test]
+    fn a_sound_longer_than_the_sequence_plays_to_the_end_once_fitted() {
+        // 120 BPM à 9600 Hz : 1 tick = 50 échantillons, 1 mesure = 19 200 échantillons.
+        let bar = 384 * 50;
+        let len = bar * 5 / 2; // 2,5 mesures
+                               // La valeur de chaque échantillon dit où on en est dans le son.
+        let ramp: Vec<f32> = (0..len)
+            .map(|i| 0.1 + 0.5 * i as f32 / len as f32)
+            .collect();
+        let mut s = Sequence::empty(1);
+        s.add(Note {
+            tick: 0,
+            pad: 0,
+            velocity: 127,
+        });
+        let render = |seq: Sequence| {
+            let mut e = Engine::new(9600);
+            e.master_gain = 1.0;
+            e.set_sample(0, Arc::new(Sample::new("long", ramp.clone())));
+            e.set_tempo(120.0);
+            e.set_pattern(seq);
+            e.play();
+            let mut out = vec![0.0f32; 2 * len];
+            e.process(&mut out, 2);
+            out
+        };
+        // Avant : au début de la 2e mesure, le son repart de zéro par-dessus sa suite.
+        let before = render(s.clone());
+        let i = bar + bar / 2;
+        assert!((before[2 * i] - (ramp[i] + ramp[i - bar])).abs() < 1e-4);
+        // Après : la séquence fait 3 mesures et le son est joué une seule fois, jusqu'au bout.
+        let bars = s.bars_to_fit(0, len as f64 / 50.0).unwrap();
+        assert_eq!(bars, 3);
+        s.fit_to_sound(0, bars);
+        let after = render(s);
+        for i in [bar / 2, bar + bar / 2, 2 * bar + bar / 4, len - 100] {
+            assert!((after[2 * i] - ramp[i]).abs() < 1e-4, "échantillon {i}");
+        }
+    }
+
     #[test]
     fn reports_the_playhead_of_each_pad() {
         let mut e = Engine::new(9600);
