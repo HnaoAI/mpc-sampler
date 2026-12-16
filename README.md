@@ -34,7 +34,11 @@ La fenêtre s'ouvre avec le kit de batterie acoustique et une boucle d'exemple.
 
 - **Clic** sur une case : pose ou enlève un coup. **Clic droit** (ou Maj + clic) : accent.
   **Molette** sur un coup : change sa vélocité (la barre blanche dans la case la montre).
-- **Espace** ou ▶ : lecture / arrêt. Un trait blanc suit la lecture, la grille défile toute seule.
+- **Touches de transport** façon MPC : REC, STOP, PLAY, PAUSE, avec une LED au-dessus de chacune.
+  PAUSE fige la lecture et PLAY repart du même endroit ; STOP revient au début.
+  **Espace** : lecture / arrêt. Un trait blanc suit la lecture, la grille défile toute seule.
+- **Écran LCD** : séquence, mesure, tempo, swing et état du transport.
+- **Skin** : gris anthracite ou noir, au choix en haut de la fenêtre (gardé d'une session à l'autre).
 - **Tempo**, **Swing** (50 à 75 %).
 - **Séquences** : jusqu'à 99, chacune de 1 à 64 mesures (en allongeant, le contenu est recopié).
   ＋ crée une séquence vide, ⧉ copie la séquence courante ; le nom est modifiable.
@@ -49,7 +53,7 @@ La fenêtre s'ouvre avec le kit de batterie acoustique et une boucle d'exemple.
 - Bouton numéroté : écouter le pad. Bouton avec le nom : charger un autre WAV sur ce pad.
 - **Pads au clavier** (positions 4 × 4 comme sur la machine) : `W X C V` = pads 1–4, `Q S D F` = 5–8, `A Z E R` = 9–12, `1 2 3 4` = 13–16 (clavier AZERTY).
 - **Contrôleur MIDI** : branché avant le lancement, ses notes 36 à 51 jouent les pads 1 à 16.
-- **● Rec** pendant la lecture : les pads joués s'inscrivent dans la séquence qui joue, selon la quantification.
+- **REC** pendant la lecture : les pads joués s'inscrivent dans la séquence qui joue, selon la quantification.
 - **Projet** (`.mpcproj`, ⌘S) : séquences, song, tempo, swing, réglages des pads et effets, et l'emplacement des sons.
   Les sons enregistrés dans l'app sont copiés en WAV dans un dossier `<projet>_sons` à côté du fichier.
 - **Charger un kit** (dossier de sons), **Exporter l'audio** en WAV, AIFF, FLAC ou MP3 320 kb/s

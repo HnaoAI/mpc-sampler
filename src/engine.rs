@@ -105,6 +105,8 @@ pub enum Command {
     SetTempo(f32),
     SetSwing(f32),
     Play,
+    /// Arrête la lecture sans revenir au début : `Play` repart du même endroit.
+    Pause,
     Stop,
 }
 
@@ -161,6 +163,8 @@ pub struct Engine {
     tick: u32,
     tick_frac: f64,
     tick_pending: bool,
+    /// En pause : la position reste affichée.
+    paused: bool,
     position: Arc<AtomicU32>,
     pad_params: [PadParams; NUM_PADS],
     filters: [Svf; NUM_PADS],
@@ -195,6 +199,7 @@ impl Engine {
             tick: 0,
             tick_frac: 0.0,
             tick_pending: true,
+            paused: false,
             position: Arc::new(AtomicU32::new(u32::MAX)),
             pad_params: [PadParams::default(); NUM_PADS],
             filters: [Svf::default(); NUM_PADS],
@@ -213,7 +218,7 @@ impl Engine {
         Controller { tx }
     }
 
-    /// Position de lecture partagée, en ticks (`u32::MAX` à l'arrêt), pour afficher la tête de lecture.
+    /// Position de lecture partagée, en ticks (`u32::MAX` à l'arrêt, figée en pause), pour afficher la tête de lecture.
     pub fn position_handle(&self) -> Arc<AtomicU32> {
         self.position.clone()
     }
@@ -305,10 +310,18 @@ impl Engine {
             self.tick_pending = true;
         }
         self.playing = true;
+        self.paused = false;
+    }
+
+    /// Fige la position : les notes déjà lancées finissent de sonner.
+    pub fn pause(&mut self) {
+        self.paused = self.playing || self.paused;
+        self.playing = false;
     }
 
     pub fn stop(&mut self) {
         self.playing = false;
+        self.paused = false;
         self.section = 0;
         self.voices.retain(|v| !v.sample.looping);
         self.tick = 0;
@@ -387,6 +400,7 @@ impl Engine {
                     Command::SetTempo(b) => self.set_tempo(b),
                     Command::SetSwing(s) => self.set_swing(s),
                     Command::Play => self.play(),
+                    Command::Pause => self.pause(),
                     Command::Stop => self.stop(),
                 }
             }
@@ -508,7 +522,11 @@ impl Engine {
                 }
             }
         }
-        let pos = if self.playing { self.tick } else { u32::MAX };
+        let pos = if self.playing || self.paused {
+            self.tick
+        } else {
+            u32::MAX
+        };
         self.position.store(pos, Ordering::Relaxed);
         self.section_pos
             .store(self.section as u32, Ordering::Relaxed);
@@ -581,6 +599,28 @@ mod tests {
         let out = e.render_loops(2, 0.0);
         let bar = 4 * 96 * 50;
         assert_eq!(onsets(&out), vec![0, bar]);
+    }
+
+    #[test]
+    fn pause_resumes_where_it_stopped() {
+        // 120 BPM à 9600 Hz : 1 tick = 50 échantillons, 1 pas = 1200.
+        let mut e = Engine::new(9600);
+        e.master_gain = 1.0;
+        e.set_sample(0, click());
+        e.set_tempo(120.0);
+        e.set_pattern(Pattern::parse("1 x...x").unwrap());
+        e.play();
+        let mut out = vec![0.0; 2 * 2 * 1200];
+        e.process(&mut out, 2); // deux pas : seul le pas 0 sonne
+        assert_eq!(onsets(&out), vec![0]);
+        e.pause();
+        let mut out = vec![0.0; 2 * 3 * 1200];
+        e.process(&mut out, 2); // en pause : rien
+        assert!(onsets(&out).is_empty());
+        e.play();
+        let mut out = vec![0.0; 2 * 3 * 1200];
+        e.process(&mut out, 2); // reprise au pas 2 : le pas 4 tombe 2 pas plus loin
+        assert_eq!(onsets(&out), vec![2 * 1200]);
     }
 
     #[test]
