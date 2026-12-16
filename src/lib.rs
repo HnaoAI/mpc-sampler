@@ -23,6 +23,9 @@ pub mod audio;
 pub mod gui;
 
 #[cfg(feature = "gui")]
+pub mod help;
+
+#[cfg(feature = "gui")]
 pub mod midi;
 
 #[cfg(feature = "gui")]
