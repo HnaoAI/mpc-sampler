@@ -309,3 +309,107 @@ pub fn lcd(ui: &mut egui::Ui, lines: &[String]) {
         );
     }
 }
+
+/// Molette graduée de 1 à 127 (vélocité). Se tourne en glissant (le pointeur donne
+/// directement l'angle), avec la molette de la souris ou deux doigts sur le trackpad.
+/// Renvoie la réponse et `true` si la valeur a changé.
+pub fn velocity_knob(
+    ui: &mut egui::Ui,
+    skin: Skin,
+    value: &mut u8,
+    caption: &str,
+    wheel_acc: &mut f32,
+) -> (egui::Response, bool) {
+    use std::f32::consts::PI;
+    let p = skin.palette();
+    let size = Vec2::new(96.0, 87.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let painter = ui.painter_at(rect.expand(2.0));
+    let r = 26.0;
+    let center = egui::pos2(rect.center().x, rect.top() + 16.0 + r + 2.0);
+    // Course de 270° : de 135° (en bas à gauche) à 405° (en bas à droite), sens horaire à l'écran.
+    let (a0, sweep) = (0.75 * PI, 1.5 * PI);
+    let angle_of = |v: f32| a0 + sweep * (v - 1.0) / 126.0;
+    let at = |a: f32, rad: f32| center + Vec2::new(a.cos(), a.sin()) * rad;
+
+    let before = *value;
+    // Glisser : la valeur suit l'angle du pointeur autour de la molette.
+    if resp.dragged() || resp.clicked() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let d = pos - center;
+            if d.length() > 4.0 {
+                let mut a = d.y.atan2(d.x);
+                if a < a0 - 0.25 * PI {
+                    a += 2.0 * PI;
+                }
+                let t = ((a - a0) / sweep).clamp(0.0, 1.0);
+                *value = (1.0 + t * 126.0).round() as u8;
+            }
+        }
+    }
+    // Molette / trackpad : un cran = 4.
+    if resp.hovered() {
+        let dy = ui.input(|i| i.smooth_scroll_delta.y + i.smooth_scroll_delta.x);
+        if dy != 0.0 {
+            ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
+            *wheel_acc += dy;
+            let steps = (*wheel_acc / 12.0).trunc();
+            if steps != 0.0 {
+                *wheel_acc -= steps * 12.0;
+                *value = (*value as i32 + steps as i32 * 4).clamp(1, 127) as u8;
+            }
+        }
+    }
+
+    // Titre
+    painter.text(
+        egui::pos2(center.x, rect.top() + 6.0),
+        egui::Align2::CENTER_CENTER,
+        "VÉLOCITÉ",
+        egui::FontId::proportional(10.0),
+        p.text_dim,
+    );
+    // Graduations : un trait tous les 8, plus long tous les 32.
+    for v in (0..=128).step_by(8) {
+        let v = (v as f32).clamp(1.0, 127.0);
+        let a = angle_of(v);
+        let major = (v as u32) % 32 == 0 || v == 1.0 || v == 127.0;
+        let (inner, outer) = if major { (r + 3.0, r + 9.0) } else { (r + 3.0, r + 6.0) };
+        painter.line_segment(
+            [at(a, inner), at(a, outer)],
+            Stroke::new(if major { 1.6 } else { 1.0 }, p.text_dim),
+        );
+    }
+    // Arc de la valeur
+    let v = *value as f32;
+    let steps = 48;
+    let pts: Vec<egui::Pos2> = (0..=steps)
+        .map(|i| at(a0 + (angle_of(v) - a0) * i as f32 / steps as f32, r + 1.0))
+        .collect();
+    painter.add(egui::Shape::line(pts, Stroke::new(3.0, Color32::from_rgb(235, 120, 30))));
+    // Bouton
+    let hot = resp.hovered() || resp.dragged();
+    painter.circle_filled(center, r - 2.0, if hot { p.key_top } else { p.key_bottom });
+    painter.circle_stroke(center, r - 2.0, Stroke::new(1.0, Color32::from_black_alpha(90)));
+    painter.line_segment(
+        [at(angle_of(v), 8.0), at(angle_of(v), r - 5.0)],
+        Stroke::new(3.0, p.key_icon),
+    );
+    painter.text(
+        center + Vec2::new(0.0, 9.0),
+        egui::Align2::CENTER_CENTER,
+        format!("{}", *value),
+        egui::FontId::monospace(11.0),
+        p.key_icon,
+    );
+    // Légende : ce que la molette règle.
+    painter.text(
+        egui::pos2(center.x, rect.bottom() - 7.0),
+        egui::Align2::CENTER_CENTER,
+        caption,
+        egui::FontId::proportional(10.0),
+        p.text_dim,
+    );
+    let changed = *value != before;
+    (resp, changed)
+}
