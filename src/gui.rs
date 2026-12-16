@@ -57,6 +57,8 @@ struct Pad {
     name: String,
     /// Piste coupée dans le séquenceur.
     muted: bool,
+    /// Piste en solo : seules les pistes en solo jouent.
+    solo: bool,
     source: Option<Arc<(Vec<f32>, u32)>>,
     full: Option<Arc<Sample>>,
     prepared: Option<Arc<Sample>>,
@@ -119,6 +121,8 @@ struct PadFile {
     /// Piste coupée. Absent des anciens projets : non.
     #[serde(default)]
     muted: bool,
+    #[serde(default)]
+    solo: bool,
     /// Chemin du son, relatif au dossier du projet si possible.
     file: Option<String>,
     start: usize,
@@ -626,7 +630,7 @@ impl App {
                 engine.set_sample(i, s.clone());
             }
             engine.set_pad_params(i, p.params);
-            engine.set_mute(i, p.muted);
+            engine.set_mute(i, self.silenced(i));
         }
         engine.set_fx(self.fx);
         engine.set_tempo(self.bpm);
@@ -703,6 +707,7 @@ impl App {
             pads.push(PadFile {
                 name: p.name.clone(),
                 muted: p.muted,
+                solo: p.solo,
                 file,
                 start: p.start,
                 end: p.end,
@@ -790,6 +795,7 @@ impl App {
             let p = &mut self.pads[i];
             p.name = pf.name.clone();
             p.muted = pf.muted;
+            p.solo = pf.solo;
             p.params = pf.params;
             p.looping = pf.looping;
             p.end = pf.end.min(len);
@@ -808,10 +814,7 @@ impl App {
             }
             self.apply_params(i);
         }
-        for i in 0..NUM_PADS {
-            let muted = self.pads[i].muted;
-            self.ctrl.send(Command::SetMute { pad: i, muted });
-        }
+        self.push_mutes();
         self.bpm = project.bpm.clamp(30.0, 300.0);
         self.swing = self.machine.clock().snap_swing(project.swing);
         self.fx = project.fx;
@@ -1454,9 +1457,10 @@ impl App {
     /// Retire le son d'un pad : il redevient « (vide) ». Les notes et le mute restent.
     fn clear_pad(&mut self, pad: usize) {
         let name = std::mem::take(&mut self.pads[pad].name);
-        let muted = self.pads[pad].muted;
+        let (muted, solo) = (self.pads[pad].muted, self.pads[pad].solo);
         self.pads[pad] = Pad::default();
         self.pads[pad].muted = muted;
+        self.pads[pad].solo = solo;
         self.ctrl.send(Command::SetSample {
             pad,
             sample: Arc::new(Sample::new("", Vec::new())),
@@ -1927,10 +1931,33 @@ impl App {
                         });
                     if m.clicked() {
                         self.pads[pad].muted = !muted;
-                        self.ctrl.send(Command::SetMute {
-                            pad,
-                            muted: !muted,
+                        self.push_mutes();
+                    }
+                    let solo = self.pads[pad].solo;
+                    let so = ui
+                        .add_sized(
+                            [24.0, row_h - 2.0],
+                            egui::Button::new(
+                                egui::RichText::new("S").strong().color(if solo {
+                                    Color32::BLACK
+                                } else {
+                                    Color32::GRAY
+                                }),
+                            )
+                            .fill(if solo {
+                                Color32::from_rgb(245, 200, 40)
+                            } else {
+                                ui.visuals().widgets.inactive.weak_bg_fill
+                            }),
+                        )
+                        .on_hover_text(if solo {
+                            "Solo : cliquer pour l'enlever"
+                        } else {
+                            "Solo : n'entendre que cette piste (plusieurs pistes possibles)"
                         });
+                    if so.clicked() {
+                        self.pads[pad].solo = !solo;
+                        self.push_mutes();
                     }
                     let lit = self.flash[pad].is_some_and(|t| t.elapsed().as_millis() < 120);
                     let fill = if lit {
@@ -2076,7 +2103,7 @@ impl App {
                         let x = rect.left() + c as f32 * cell;
                         let y = top + n.pad as f32 * ROW_H;
                         let v = n.velocity as f32 / 127.0;
-                        let fill = if self.pads[n.pad].muted {
+                        let fill = if self.silenced(n.pad) {
                             Color32::from_gray(95)
                         } else if n.velocity >= 127 {
                             Color32::from_rgb(255, 170, 60)
@@ -2198,6 +2225,20 @@ impl App {
 }
 
 impl App {
+    /// Piste réellement coupée : mute, ou une autre piste est en solo.
+    fn silenced(&self, pad: usize) -> bool {
+        let any_solo = self.pads.iter().any(|p| p.solo);
+        self.pads[pad].muted || (any_solo && !self.pads[pad].solo)
+    }
+
+    /// Envoie au moteur l'état mute/solo de toutes les pistes.
+    fn push_mutes(&mut self) {
+        for pad in 0..NUM_PADS {
+            let muted = self.silenced(pad);
+            self.ctrl.send(Command::SetMute { pad, muted });
+        }
+    }
+
     /// Garde skin, case « Couleur » et machine pour le prochain lancement.
     fn save_prefs(&self) {
         skin::Settings {
