@@ -8,12 +8,13 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use crate::fx::{Delay, DelayDivision, FilterType, Reverb, Svf};
+use crate::machine::Machine;
 use crate::sample::Sample;
 use crate::sequencer::{
     samples_per_tick, Event, Pattern, Sequence, NUM_PADS, SWING_MAX, SWING_MIN,
 };
 
-/// Polyphonie de la machine d'origine.
+/// Polyphonie de la MPC60 (machine par défaut).
 pub const MAX_VOICES: usize = 16;
 
 /// Réglages de mixage d'un pad.
@@ -104,6 +105,8 @@ pub enum Command {
     },
     SetTempo(f32),
     SetSwing(f32),
+    /// Polyphonie et horloge d'une autre machine (la couleur, elle, est appliquée aux sons).
+    SetMachine(Machine),
     Play,
     Stop,
 }
@@ -157,6 +160,7 @@ pub struct Engine {
     rec_tx: Option<rtrb::Producer<RepeatHit>>,
     bpm: f32,
     swing: f32,
+    machine: Machine,
     playing: bool,
     tick: u32,
     tick_frac: f64,
@@ -176,7 +180,8 @@ impl Engine {
             sample_rate,
             rx: Vec::new(),
             pads: Default::default(),
-            voices: Vec::with_capacity(MAX_VOICES),
+            // Capacité de la machine la plus polyphonique : pas d'allocation dans le thread audio.
+            voices: Vec::with_capacity(Machine::Mpc3000.voices()),
             voice_counter: 0,
             sections: vec![Sequence::empty(1)],
             section_events: vec![Vec::new()],
@@ -191,6 +196,7 @@ impl Engine {
             rec_tx: None,
             bpm: 90.0,
             swing: 50.0,
+            machine: Machine::default(),
             playing: false,
             tick: 0,
             tick_frac: 0.0,
@@ -295,8 +301,29 @@ impl Engine {
     }
 
     pub fn set_swing(&mut self, swing: f32) {
-        self.swing = swing.clamp(SWING_MIN, SWING_MAX);
+        self.swing = self
+            .machine
+            .clock()
+            .snap_swing(swing.clamp(SWING_MIN, SWING_MAX));
         self.rebuild_events();
+    }
+
+    /// Adopte la polyphonie et l'horloge (résolution, valeurs de swing) d'une machine.
+    pub fn set_machine(&mut self, machine: Machine) {
+        self.machine = machine;
+        let max = machine.voices();
+        if self.voices.len() > max {
+            // On garde les voix les plus récentes.
+            self.voices
+                .sort_unstable_by_key(|v| std::cmp::Reverse(v.age));
+            self.voices.truncate(max);
+        }
+        self.swing = machine.clock().snap_swing(self.swing);
+        self.rebuild_events();
+    }
+
+    pub fn machine(&self) -> Machine {
+        self.machine
     }
 
     pub fn play(&mut self) {
@@ -345,7 +372,7 @@ impl Engine {
             // Un son en boucle ne se superpose pas à lui-même : le nouveau coup remplace l'ancien.
             self.voices.retain(|v| v.pad != pad);
         }
-        if self.voices.len() < MAX_VOICES {
+        if self.voices.len() < self.machine.voices() {
             self.voices.push(voice);
         } else if let Some(oldest) = self.voices.iter_mut().min_by_key(|v| v.age) {
             *oldest = voice; // vol de voix : on remplace la plus ancienne
@@ -353,7 +380,12 @@ impl Engine {
     }
 
     fn rebuild_events(&mut self) {
-        self.section_events = self.sections.iter().map(|s| s.events(self.swing)).collect();
+        let clock = self.machine.clock();
+        self.section_events = self
+            .sections
+            .iter()
+            .map(|s| s.events_on_clock(self.swing, &clock))
+            .collect();
         let ev = &self.section_events[self.section];
         self.next_event = if self.tick_pending {
             ev.partition_point(|e| e.tick < self.tick)
@@ -386,6 +418,7 @@ impl Engine {
                     }
                     Command::SetTempo(b) => self.set_tempo(b),
                     Command::SetSwing(s) => self.set_swing(s),
+                    Command::SetMachine(m) => self.set_machine(m),
                     Command::Play => self.play(),
                     Command::Stop => self.stop(),
                 }
@@ -544,6 +577,7 @@ pub fn soft_clip(y: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sequencer::Note;
 
     fn click() -> Arc<Sample> {
         Arc::new(Sample::new("click", vec![1.0, 0.0, 0.0, 0.0]))
@@ -744,5 +778,46 @@ mod tests {
             e.trigger(0, 100);
         }
         assert_eq!(e.voices.len(), MAX_VOICES);
+    }
+
+    #[test]
+    fn polyphony_follows_the_machine() {
+        for (m, n) in [(Machine::Sp1200, 8), (Machine::Mpc3000, 32)] {
+            let mut e = Engine::new(9600);
+            e.set_machine(m);
+            e.set_sample(0, Arc::new(Sample::new("long", vec![0.01; 1000])));
+            for _ in 0..40 {
+                e.trigger(0, 100);
+            }
+            assert_eq!(e.voices.len(), n, "{m:?}");
+        }
+    }
+
+    #[test]
+    fn sp1200_clock_snaps_notes_and_swing() {
+        let mut e = Engine::new(9600);
+        e.set_machine(Machine::Sp1200);
+        e.set_swing(65.0); // ramené à 63 % (ou 67 %) : jamais une valeur absente de la machine
+        assert!(e.swing == 63.0 || e.swing == 67.0);
+        e.set_swing(60.0);
+        assert_eq!(e.swing, 58.0);
+        let mut seq = Sequence::empty(1);
+        seq.add(Note {
+            tick: 25,
+            pad: 0,
+            velocity: 100,
+        }); // hors grille 24 PPQN
+        seq.add(Note {
+            tick: 24,
+            pad: 1,
+            velocity: 100,
+        }); // 2e double-croche : swinguée
+        e.set_arrangement(vec![seq]);
+        let ticks: Vec<(usize, u32)> = e.section_events[0]
+            .iter()
+            .map(|ev| (ev.pad, ev.tick))
+            .collect();
+        assert!(ticks.contains(&(0, 28)), "{ticks:?}"); // 25 -> 24, puis swing
+        assert!(ticks.contains(&(1, 28)), "{ticks:?}");
     }
 }

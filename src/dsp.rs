@@ -21,6 +21,23 @@ pub struct ColourParams {
     pub drive: f64,
     /// Fréquence de coupure des filtres d'entrée et de sortie (Hz). MPC60 : ~18 000.
     pub cutoff_hz: f64,
+    /// Façon de passer au taux interne et d'en revenir.
+    pub conversion: Conversion,
+    /// Filtre analogique de sortie supplémentaire (passe-bas), appliqué en dernier.
+    pub output_cutoff_hz: f64,
+    /// Ordre de ce filtre : 0 (aucun), 2 ou 4 pôles.
+    pub output_poles: u32,
+}
+
+/// Conversion vers le taux interne de la machine et retour.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Conversion {
+    /// Filtres raides (sinus cardinal) : pas de repliement. MPC60, MPC3000.
+    #[default]
+    Clean,
+    /// Façon SP-1200 : filtre d'entrée doux puis échantillons pris tels quels (repliement),
+    /// sortie en marches d'escalier (bloqueur d'ordre zéro, images au-dessus de 13 kHz).
+    Aliasing,
 }
 
 impl Default for ColourParams {
@@ -31,6 +48,9 @@ impl Default for ColourParams {
             mu: 24.0,
             drive: 0.15,
             cutoff_hz: 18_000.0,
+            conversion: Conversion::Clean,
+            output_cutoff_hz: 18_000.0,
+            output_poles: 0,
         }
     }
 }
@@ -38,11 +58,70 @@ impl Default for ColourParams {
 /// Applique la couleur MPC à un signal mono échantillonné à `sr_in`, rendu à `sr_out`.
 pub fn mpc_colour(input: &[f32], sr_in: u32, sr_out: u32, p: &ColourParams) -> Vec<f32> {
     let saturated: Vec<f32> = input.iter().map(|&x| saturate(x, p.drive)).collect();
-    let mut inner = resample(&saturated, sr_in, p.sample_rate, p.cutoff_hz);
+    let mut inner = match p.conversion {
+        Conversion::Clean => resample(&saturated, sr_in, p.sample_rate, p.cutoff_hz),
+        Conversion::Aliasing => {
+            let filtered = lowpass(&saturated, sr_in, p.cutoff_hz, 2);
+            drop_sample(&filtered, sr_in, p.sample_rate)
+        }
+    };
     for x in inner.iter_mut() {
         *x = quantize_nonlinear(*x, p.bits, p.mu);
     }
-    resample(&inner, p.sample_rate, sr_out, p.cutoff_hz)
+    let out = match p.conversion {
+        Conversion::Clean => resample(&inner, p.sample_rate, sr_out, p.cutoff_hz),
+        Conversion::Aliasing => drop_sample(&inner, p.sample_rate, sr_out),
+    };
+    lowpass(&out, sr_out, p.output_cutoff_hz, p.output_poles)
+}
+
+/// Change de taux sans filtrage ni interpolation : chaque échantillon de sortie reprend
+/// l'échantillon d'entrée qui le précède. En descente, cela replie les aigus ; en montée,
+/// cela donne des marches d'escalier (bloqueur d'ordre zéro).
+pub fn drop_sample(input: &[f32], sr_in: u32, sr_out: u32) -> Vec<f32> {
+    if input.is_empty() || sr_in == 0 || sr_out == 0 {
+        return Vec::new();
+    }
+    let out_len = (input.len() as u64 * sr_out as u64).div_ceil(sr_in as u64) as usize;
+    (0..out_len)
+        .map(|n| {
+            let i = (n as u64 * sr_in as u64 / sr_out as u64) as usize;
+            input[i.min(input.len() - 1)]
+        })
+        .collect()
+}
+
+/// Passe-bas Butterworth de 2 ou 4 pôles (biquads RBJ en cascade). `poles` = 0 : signal inchangé.
+pub fn lowpass(input: &[f32], sr: u32, cutoff_hz: f64, poles: u32) -> Vec<f32> {
+    let qs: &[f64] = match poles {
+        0 => return input.to_vec(),
+        1 | 2 => &[std::f64::consts::FRAC_1_SQRT_2],
+        _ => &[0.541_196_1, 1.306_563],
+    };
+    let fc = cutoff_hz.clamp(10.0, 0.45 * sr as f64);
+    let mut out: Vec<f64> = input.iter().map(|&x| x as f64).collect();
+    for &q in qs {
+        let w0 = 2.0 * PI * fc / sr as f64;
+        let alpha = w0.sin() / (2.0 * q);
+        let cw = w0.cos();
+        let a0 = 1.0 + alpha;
+        let b0 = (1.0 - cw) / 2.0 / a0;
+        let b1 = (1.0 - cw) / a0;
+        let b2 = b0;
+        let a1 = -2.0 * cw / a0;
+        let a2 = (1.0 - alpha) / a0;
+        let (mut x1, mut x2, mut y1, mut y2) = (0.0, 0.0, 0.0, 0.0);
+        for v in out.iter_mut() {
+            let x0 = *v;
+            let y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+            x2 = x1;
+            x1 = x0;
+            y2 = y1;
+            y1 = y0;
+            *v = y0;
+        }
+    }
+    out.into_iter().map(|x| x as f32).collect()
 }
 
 /// Saturation douce (tanh) normalisée : gain unitaire pour les petits signaux, 0 dBFS conservé.
@@ -138,6 +217,61 @@ mod tests {
         assert!(nl_err < lin_err, "nl {nl_err} vs lin {lin_err}");
         // Et 0 dBFS reste 0 dBFS.
         assert!((quantize_nonlinear(1.0, 12, 24.0) - 1.0).abs() < 1e-6);
+    }
+
+    fn rms(x: &[f32]) -> f64 {
+        (x.iter().map(|v| (v * v) as f64).sum::<f64>() / x.len() as f64).sqrt()
+    }
+
+    fn sine(freq: f64, sr: u32) -> Vec<f32> {
+        (0..sr)
+            .map(|i| (2.0 * PI * freq * i as f64 / sr as f64).sin() as f32 * 0.5)
+            .collect()
+    }
+
+    #[test]
+    fn aliasing_conversion_folds_high_frequencies() {
+        // 15 kHz, au-dessus du Nyquist du SP-1200 (13,02 kHz) : en mode repliement, il revient
+        // vers 11 kHz au lieu de disparaître ; en mode propre, il disparaît.
+        let sr = 48_000;
+        let input = sine(15_000.0, sr);
+        let base = ColourParams {
+            sample_rate: 26_040,
+            bits: 16,
+            mu: 0.0,
+            drive: 0.0,
+            cutoff_hz: 16_000.0,
+            conversion: Conversion::Aliasing,
+            output_cutoff_hz: 20_000.0,
+            output_poles: 0,
+        };
+        let aliased = mpc_colour(&input, sr, sr, &base);
+        let clean = mpc_colour(
+            &input,
+            sr,
+            sr,
+            &ColourParams {
+                conversion: Conversion::Clean,
+                ..base
+            },
+        );
+        let n = sr as usize;
+        assert!(rms(&aliased[2000..n - 2000]) > 0.1);
+        assert!(rms(&clean[2000..n - 2000]) < 0.02);
+    }
+
+    #[test]
+    fn lowpass_passes_dc_and_cuts_highs() {
+        let dc = lowpass(&vec![0.5f32; 4_800], 48_000, 11_000.0, 4);
+        assert!((dc[4_000] - 0.5).abs() < 1e-3);
+        let hi = lowpass(&sine(20_000.0, 48_000), 48_000, 5_000.0, 4);
+        assert!(rms(&hi[1000..]) < 0.01);
+    }
+
+    #[test]
+    fn drop_sample_keeps_length_ratio() {
+        let out = drop_sample(&vec![0.1f32; 26_040], 26_040, 48_000);
+        assert_eq!(out.len(), 48_000);
     }
 
     #[test]

@@ -9,6 +9,7 @@ use clap::{Args, Parser, Subcommand};
 use mpc_sampler::dsp::ColourParams;
 use mpc_sampler::engine::Engine;
 use mpc_sampler::formats;
+use mpc_sampler::machine::Machine;
 use mpc_sampler::sample::{self, Sample};
 use mpc_sampler::sequencer::{Pattern, NUM_PADS};
 use mpc_sampler::synth;
@@ -63,6 +64,9 @@ struct ColourArgs {
     /// Désactive la couleur MPC (son d'origine).
     #[arg(long)]
     clean: bool,
+    /// Machine émulée : mpc60, sp1200 ou mpc3000. Remplace les réglages ci-dessous.
+    #[arg(long, value_parser = parse_machine)]
+    machine: Option<Machine>,
     /// Saturation d'entrée, 0 à 1.
     #[arg(long, default_value_t = 0.15)]
     drive: f64,
@@ -82,13 +86,26 @@ struct ColourArgs {
 
 impl ColourArgs {
     fn params(&self) -> Option<ColourParams> {
-        (!self.clean).then(|| ColourParams {
-            sample_rate: self.rate,
-            bits: self.bits.clamp(4, 16),
-            mu: self.mu,
-            drive: self.drive.clamp(0.0, 1.0),
-            cutoff_hz: self.cutoff,
+        (!self.clean).then(|| match self.machine {
+            Some(m) => m.colour(),
+            None => ColourParams {
+                sample_rate: self.rate,
+                bits: self.bits.clamp(4, 16),
+                mu: self.mu,
+                drive: self.drive.clamp(0.0, 1.0),
+                cutoff_hz: self.cutoff,
+                ..ColourParams::default()
+            },
         })
+    }
+}
+
+fn parse_machine(s: &str) -> Result<Machine, String> {
+    match s.to_ascii_lowercase().replace(['-', ' '], "").as_str() {
+        "mpc60" => Ok(Machine::Mpc60),
+        "sp1200" => Ok(Machine::Sp1200),
+        "mpc3000" => Ok(Machine::Mpc3000),
+        _ => Err("machines possibles : mpc60, sp1200, mpc3000".into()),
     }
 }
 
@@ -186,6 +203,9 @@ fn build_engine(song: &SongArgs, sr: u32) -> Result<Engine> {
         None => Pattern::demo(),
     };
     engine.set_tempo(song.bpm);
+    if let Some(m) = song.colour.machine {
+        engine.set_machine(m);
+    }
     engine.set_swing(song.swing);
     engine.set_pattern(pattern);
     Ok(engine)

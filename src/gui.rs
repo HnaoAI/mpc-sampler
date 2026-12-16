@@ -26,6 +26,7 @@ use crate::dsp::ColourParams;
 use crate::engine::{Command, Controller, Engine, FxParams, PadParams, RepeatHit};
 use crate::formats::{self, ExportFormat};
 use crate::fx::{DelayDivision, FilterType};
+use crate::machine::Machine;
 use crate::midi::{self, MidiInputs, MidiOut};
 use crate::recorder::{self, Recording};
 use crate::sample::{self, Sample};
@@ -97,6 +98,9 @@ struct ProjectFile {
     bpm: f32,
     swing: f32,
     colour_on: bool,
+    /// Machine émulée (son, polyphonie, horloge). Absent des anciens projets : MPC60.
+    #[serde(default)]
+    machine: Machine,
     sequences: Vec<Sequence>,
     current: usize,
     song: Vec<SongStep>,
@@ -126,7 +130,7 @@ pub struct App {
     swing: f32,
     playing: bool,
     colour_on: bool,
-    colour: ColourParams,
+    machine: Machine,
     visible_rows: usize,
     status: String,
     recording: bool,
@@ -221,7 +225,7 @@ impl App {
             swing: 58.0,
             playing: false,
             colour_on: true,
-            colour: ColourParams::default(),
+            machine: Machine::default(),
             visible_rows: 8,
             status: String::new(),
             recording: false,
@@ -282,7 +286,7 @@ impl App {
     }
 
     fn colour_params(&self) -> Option<ColourParams> {
-        self.colour_on.then_some(self.colour)
+        self.colour_on.then(|| self.machine.colour())
     }
 
     /// Place un nouveau son sur un pad (zone = son entier, réglages de mixage conservés).
@@ -463,6 +467,7 @@ impl App {
     }
 
     fn push_all(&mut self) {
+        self.ctrl.send(Command::SetMachine(self.machine));
         self.ctrl.send(Command::SetTempo(self.bpm));
         self.ctrl.send(Command::SetSwing(self.swing));
         self.ctrl.send(Command::SetFx(self.fx));
@@ -540,6 +545,7 @@ impl App {
         }
         engine.set_fx(self.fx);
         engine.set_tempo(self.bpm);
+        engine.set_machine(self.machine);
         engine.set_swing(self.swing);
         let song = self.song_mode && self.order.len() > 1;
         engine.set_arrangement(
@@ -623,6 +629,7 @@ impl App {
             bpm: self.bpm,
             swing: self.swing,
             colour_on: self.colour_on,
+            machine: self.machine,
             sequences: self.sequences.clone(),
             current: self.current,
             song: self.song.clone(),
@@ -647,6 +654,8 @@ impl App {
         };
         let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
         self.colour_on = project.colour_on;
+        self.machine = project.machine;
+        self.ctrl.send(Command::SetMachine(self.machine));
         let mut missing = Vec::new();
         let mut loaded: Vec<(PathBuf, usize)> = Vec::new();
         for i in 0..NUM_PADS {
@@ -713,7 +722,7 @@ impl App {
             self.apply_params(i);
         }
         self.bpm = project.bpm.clamp(30.0, 300.0);
-        self.swing = project.swing.clamp(50.0, 75.0);
+        self.swing = self.machine.clock().snap_swing(project.swing);
         self.fx = project.fx;
         self.sequences = project.sequences;
         self.sequences.truncate(MAX_SEQUENCES);
@@ -831,14 +840,21 @@ impl App {
             }
             ui.separator();
             ui.label("Swing");
+            let clock = self.machine.clock();
+            let (lo, hi) = clock.swing_range();
             if ui
                 .add(
-                    egui::Slider::new(&mut self.swing, 50.0..=75.0)
+                    egui::Slider::new(&mut self.swing, lo..=hi)
                         .step_by(1.0)
                         .suffix(" %"),
                 )
+                .on_hover_text(match clock.swing_steps {
+                    Some(_) => "SP-1200 : 50, 54, 58, 63, 67 ou 71 %",
+                    None => "De 50 % (droit) à 75 %",
+                })
                 .changed()
             {
+                self.swing = clock.snap_swing(self.swing);
                 self.ctrl.send(Command::SetSwing(self.swing));
             }
             ui.separator();
@@ -850,8 +866,30 @@ impl App {
                 self.push_arrangement();
             }
             ui.separator();
+            ui.label("Machine");
+            let before = self.machine;
+            egui::ComboBox::from_id_salt("machine")
+                .selected_text(self.machine.label())
+                .show_ui(ui, |ui| {
+                    for m in Machine::ALL {
+                        ui.selectable_value(&mut self.machine, m, m.label())
+                            .on_hover_text(m.summary());
+                    }
+                })
+                .response
+                .on_hover_text(self.machine.summary());
+            if self.machine != before {
+                self.swing = self.machine.clock().snap_swing(self.swing);
+                self.ctrl.send(Command::SetMachine(self.machine));
+                self.ctrl.send(Command::SetSwing(self.swing));
+                if self.colour_on {
+                    self.reprepare_all();
+                }
+                self.status = format!("Machine : {} ({})", self.machine.label(), self.machine.summary());
+            }
             if ui
-                .checkbox(&mut self.colour_on, "Couleur MPC (12 bits / 40 kHz)")
+                .checkbox(&mut self.colour_on, "Couleur")
+                .on_hover_text("Son de la machine choisie ; décoché = son d'origine")
                 .changed()
             {
                 self.reprepare_all();
@@ -2079,6 +2117,7 @@ mod tests {
             bpm: 94.0,
             swing: 62.0,
             colour_on: true,
+            machine: Machine::Sp1200,
             sequences: vec![seq.clone(), Sequence::empty(8)],
             current: 1,
             song: vec![

@@ -4,12 +4,14 @@
 //! - [`sample`] : chargement des fichiers WAV et application de la couleur.
 //! - [`sequencer`] : horloge 96 PPQN, swing 50–75 %, patterns en grille de pas.
 //! - [`engine`] : voix, mixage et transport, appelé par le thread audio.
+//! - [`machine`] : MPC60, SP-1200, MPC3000 (couleur, polyphonie, horloge).
 //! - [`synth`] : petite batterie synthétique pour tester sans samples.
 
 pub mod dsp;
 pub mod engine;
 pub mod formats;
 pub mod fx;
+pub mod machine;
 pub mod sample;
 pub mod sequencer;
 pub mod synth;
