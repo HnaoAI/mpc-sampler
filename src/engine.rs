@@ -171,6 +171,9 @@ pub struct Engine {
     section: usize,
     next_event: usize,
     section_pos: Arc<AtomicU32>,
+    /// Position de lecture de chaque pad (index d'échantillon + 1 ; 0 = silencieux),
+    /// pour la tête de lecture de la forme d'onde.
+    pad_pos: Arc<[AtomicU32; NUM_PADS]>,
     repeat_pads: [u8; NUM_PADS],
     repeat_rate: u32,
     /// Note tout juste enregistrée (pad, tick) déjà entendue en direct : à ne pas rejouer dans ce tour.
@@ -212,6 +215,7 @@ impl Engine {
             section: 0,
             next_event: 0,
             section_pos: Arc::new(AtomicU32::new(0)),
+            pad_pos: Arc::new(std::array::from_fn(|_| AtomicU32::new(0))),
             repeat_pads: [0; NUM_PADS],
             repeat_rate: 24,
             skip_once: [None; NUM_PADS],
@@ -248,6 +252,11 @@ impl Engine {
     /// Position de lecture partagée, en ticks (`u32::MAX` à l'arrêt, figée en pause), pour afficher la tête de lecture.
     pub fn position_handle(&self) -> Arc<AtomicU32> {
         self.position.clone()
+    }
+
+    /// Position de lecture de chaque pad (index d'échantillon + 1, 0 = silencieux).
+    pub fn pad_positions(&self) -> Arc<[AtomicU32; NUM_PADS]> {
+        self.pad_pos.clone()
     }
 
     /// Index de la séquence en cours dans l'enchaînement (mode Song).
@@ -615,6 +624,16 @@ impl Engine {
         self.position.store(pos, Ordering::Relaxed);
         self.section_pos
             .store(self.section as u32, Ordering::Relaxed);
+        // Tête de lecture : la voix la plus récente de chaque pad.
+        let mut newest: [Option<(u64, usize)>; NUM_PADS] = [None; NUM_PADS];
+        for v in &self.voices {
+            if newest[v.pad].is_none_or(|(age, _)| v.age > age) {
+                newest[v.pad] = Some((v.age, v.pos));
+            }
+        }
+        for (slot, n) in self.pad_pos.iter().zip(newest) {
+            slot.store(n.map_or(0, |(_, p)| p as u32 + 1), Ordering::Relaxed);
+        }
     }
 
     /// Rend `loops` tours de la boucle en stéréo entrelacé, hors temps réel (export WAV, tests).
@@ -840,6 +859,23 @@ mod tests {
         let mut out = vec![0.0f32; 2 * 100];
         e.process(&mut out, 2);
         assert_eq!(onsets(&out), vec![0]);
+    }
+
+    #[test]
+    fn reports_the_playhead_of_each_pad() {
+        let mut e = Engine::new(9600);
+        e.set_sample(0, Arc::new(Sample::new("long", vec![0.5; 1000])));
+        let pos = e.pad_positions();
+        e.trigger(0, 127);
+        let mut out = vec![0.0f32; 2 * 4];
+        e.process(&mut out, 2);
+        let p = pos[0].load(Ordering::Relaxed);
+        assert!(p > 1 && p < 1000, "{p}");
+        assert_eq!(pos[1].load(Ordering::Relaxed), 0);
+        // Une fois le son fini, la tête disparaît.
+        let mut out = vec![0.0f32; 2 * 2000];
+        e.process(&mut out, 2);
+        assert_eq!(pos[0].load(Ordering::Relaxed), 0);
     }
 
     #[test]
