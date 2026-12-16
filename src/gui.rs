@@ -55,6 +55,8 @@ const PAD_LABELS_AZERTY: [&str; NUM_PADS] = [
 #[derive(Default)]
 struct Pad {
     name: String,
+    /// Piste coupée dans le séquenceur.
+    muted: bool,
     source: Option<Arc<(Vec<f32>, u32)>>,
     full: Option<Arc<Sample>>,
     prepared: Option<Arc<Sample>>,
@@ -114,6 +116,9 @@ struct ProjectFile {
 #[derive(Serialize, Deserialize, Default)]
 struct PadFile {
     name: String,
+    /// Piste coupée. Absent des anciens projets : non.
+    #[serde(default)]
+    muted: bool,
     /// Chemin du son, relatif au dossier du projet si possible.
     file: Option<String>,
     start: usize,
@@ -611,6 +616,7 @@ impl App {
                 engine.set_sample(i, s.clone());
             }
             engine.set_pad_params(i, p.params);
+            engine.set_mute(i, p.muted);
         }
         engine.set_fx(self.fx);
         engine.set_tempo(self.bpm);
@@ -686,6 +692,7 @@ impl App {
             }
             pads.push(PadFile {
                 name: p.name.clone(),
+                muted: p.muted,
                 file,
                 start: p.start,
                 end: p.end,
@@ -772,6 +779,7 @@ impl App {
             let len = self.pads[i].full.as_ref().map_or(0, |f| f.data.len());
             let p = &mut self.pads[i];
             p.name = pf.name.clone();
+            p.muted = pf.muted;
             p.params = pf.params;
             p.looping = pf.looping;
             p.end = pf.end.min(len);
@@ -789,6 +797,10 @@ impl App {
                 });
             }
             self.apply_params(i);
+        }
+        for i in 0..NUM_PADS {
+            let muted = self.pads[i].muted;
+            self.ctrl.send(Command::SetMute { pad: i, muted });
         }
         self.bpm = project.bpm.clamp(30.0, 300.0);
         self.swing = self.machine.clock().snap_swing(project.swing);
@@ -1843,6 +1855,35 @@ impl App {
             for pad in 0..self.visible_rows.min(NUM_PADS) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 3.0;
+                    let muted = self.pads[pad].muted;
+                    let m = ui
+                        .add_sized(
+                            [24.0, row_h - 2.0],
+                            egui::Button::new(
+                                egui::RichText::new("M").strong().color(if muted {
+                                    Color32::WHITE
+                                } else {
+                                    Color32::GRAY
+                                }),
+                            )
+                            .fill(if muted {
+                                Color32::from_rgb(190, 40, 40)
+                            } else {
+                                ui.visuals().widgets.inactive.weak_bg_fill
+                            }),
+                        )
+                        .on_hover_text(if muted {
+                            "Piste coupée : cliquer pour la rétablir"
+                        } else {
+                            "Mute : couper le son de cette piste dans le séquenceur"
+                        });
+                    if m.clicked() {
+                        self.pads[pad].muted = !muted;
+                        self.ctrl.send(Command::SetMute {
+                            pad,
+                            muted: !muted,
+                        });
+                    }
                     let lit = self.flash[pad].is_some_and(|t| t.elapsed().as_millis() < 120);
                     let fill = if lit {
                         Color32::from_rgb(255, 150, 40)
@@ -1987,7 +2028,9 @@ impl App {
                         let x = rect.left() + c as f32 * cell;
                         let y = top + n.pad as f32 * ROW_H;
                         let v = n.velocity as f32 / 127.0;
-                        let fill = if n.velocity >= 127 {
+                        let fill = if self.pads[n.pad].muted {
+                            Color32::from_gray(95)
+                        } else if n.velocity >= 127 {
                             Color32::from_rgb(255, 170, 60)
                         } else {
                             Color32::from_rgb(

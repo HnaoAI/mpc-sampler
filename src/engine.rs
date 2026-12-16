@@ -107,6 +107,11 @@ pub enum Command {
         pad: usize,
         tick: u32,
     },
+    /// Coupe (ou rétablit) une piste : le séquenceur ne joue plus ses notes.
+    SetMute {
+        pad: usize,
+        muted: bool,
+    },
     SetTempo(f32),
     SetSwing(f32),
     /// Polyphonie et horloge d'une autre machine (la couleur, elle, est appliquée aux sons).
@@ -170,6 +175,8 @@ pub struct Engine {
     repeat_rate: u32,
     /// Note tout juste enregistrée (pad, tick) déjà entendue en direct : à ne pas rejouer dans ce tour.
     skip_once: [Option<u32>; NUM_PADS],
+    /// Pistes coupées : leurs notes de séquence sont ignorées (le jeu en direct reste audible).
+    muted: [bool; NUM_PADS],
     free_tick: u32,
     midi_tx: Option<rtrb::Producer<(usize, u8)>>,
     rec_tx: Option<rtrb::Producer<RepeatHit>>,
@@ -208,6 +215,7 @@ impl Engine {
             repeat_pads: [0; NUM_PADS],
             repeat_rate: 24,
             skip_once: [None; NUM_PADS],
+            muted: [false; NUM_PADS],
             free_tick: 0,
             midi_tx: None,
             rec_tx: None,
@@ -312,6 +320,13 @@ impl Engine {
 
     pub fn set_fx(&mut self, fx: FxParams) {
         self.fx = fx;
+    }
+
+    /// Coupe ou rétablit une piste du séquenceur.
+    pub fn set_mute(&mut self, pad: usize, muted: bool) {
+        if pad < NUM_PADS {
+            self.muted[pad] = muted;
+        }
     }
 
     pub fn set_tempo(&mut self, bpm: f32) {
@@ -444,6 +459,7 @@ impl Engine {
                             self.skip_once[pad] = Some(tick);
                         }
                     }
+                    Command::SetMute { pad, muted } => self.set_mute(pad, muted),
                     Command::SetTempo(b) => self.set_tempo(b),
                     Command::SetSwing(s) => self.set_swing(s),
                     Command::SetMachine(m) => self.set_machine(m),
@@ -473,7 +489,7 @@ impl Engine {
                         }
                         if self.skip_once[e.pad] == Some(e.tick) {
                             self.skip_once[e.pad] = None;
-                        } else {
+                        } else if !self.muted[e.pad] {
                             self.trigger(e.pad, e.velocity);
                         }
                         self.next_event += 1;
@@ -799,6 +815,31 @@ mod tests {
         let mut out = vec![0.0f32; 2 * len * 2];
         e.process(&mut out, 2);
         assert_eq!(onsets(&out), vec![len + 96 * 50]);
+    }
+
+    #[test]
+    fn muted_track_is_silent_in_the_sequence_but_not_live() {
+        let mut e = Engine::new(9600);
+        e.master_gain = 1.0;
+        e.set_sample(0, click());
+        e.set_tempo(120.0);
+        let mut s = Sequence::empty(1);
+        s.add(crate::sequencer::Note {
+            tick: 96,
+            pad: 0,
+            velocity: 127,
+        });
+        e.set_pattern(s);
+        let mut c = e.controller();
+        c.send(Command::SetMute { pad: 0, muted: true });
+        c.send(Command::Play);
+        let mut out = vec![0.0f32; 2 * 384 * 50];
+        e.process(&mut out, 2);
+        assert!(onsets(&out).is_empty());
+        c.send(Command::Trigger { pad: 0, velocity: 127 });
+        let mut out = vec![0.0f32; 2 * 100];
+        e.process(&mut out, 2);
+        assert_eq!(onsets(&out), vec![0]);
     }
 
     #[test]
