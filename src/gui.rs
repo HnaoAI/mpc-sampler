@@ -836,6 +836,47 @@ impl App {
 
     // ---------- Interface ----------
 
+    fn transport_keys(&mut self, ui: &mut egui::Ui) {
+        // Gros boutons de transport, centrés entre la grille et l'éditeur de sample
+        let pal = self.skin.palette();
+        egui::Frame::new()
+            .fill(pal.well)
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(egui::Margin::symmetric(12, 6))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.x = 14.0;
+                ui.horizontal(|ui| {
+                    let rec = skin::transport_key(ui, self.skin, TransportKey::Rec, self.recording)
+                        .on_hover_text("Armer l'enregistrement : les pads joués pendant la lecture s'inscrivent dans la séquence (quantifiés selon « Quantif. »)");
+                    if rec.clicked() {
+                        self.recording = !self.recording;
+                    }
+                    if skin::transport_key(ui, self.skin, TransportKey::Stop, false)
+                        .on_hover_text("Arrêter et revenir au début")
+                        .clicked()
+                    {
+                        self.stop();
+                    }
+                    if skin::transport_key(ui, self.skin, TransportKey::Play, self.playing)
+                        .on_hover_text("Lecture (Espace)")
+                        .clicked()
+                    {
+                        self.play();
+                    }
+                    if skin::transport_key(ui, self.skin, TransportKey::Pause, self.paused)
+                        .on_hover_text("Pause : la lecture reprend au même endroit")
+                        .clicked()
+                    {
+                        if self.paused {
+                            self.play();
+                        } else {
+                            self.pause();
+                        }
+                    }
+                });
+            });
+    }
+
     fn transport_ui(&mut self, ui: &mut egui::Ui) {
         let pal = self.skin.palette();
         egui::Frame::new()
@@ -850,44 +891,6 @@ impl App {
                         ui.add_space(14.0);
                         skin::lcd(ui, &self.lcd_lines());
                     });
-                    ui.add_space(14.0);
-                    // Gros boutons de transport
-                    egui::Frame::new()
-                        .fill(pal.well)
-                        .corner_radius(CornerRadius::same(6))
-                        .inner_margin(egui::Margin::symmetric(12, 6))
-                        .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.x = 14.0;
-                            ui.horizontal(|ui| {
-                                let rec = skin::transport_key(ui, self.skin, TransportKey::Rec, self.recording)
-                                    .on_hover_text("Armer l'enregistrement : les pads joués pendant la lecture s'inscrivent dans la séquence (quantifiés selon « Quantif. »)");
-                                if rec.clicked() {
-                                    self.recording = !self.recording;
-                                }
-                                if skin::transport_key(ui, self.skin, TransportKey::Stop, false)
-                                    .on_hover_text("Arrêter et revenir au début")
-                                    .clicked()
-                                {
-                                    self.stop();
-                                }
-                                if skin::transport_key(ui, self.skin, TransportKey::Play, self.playing)
-                                    .on_hover_text("Lecture (Espace)")
-                                    .clicked()
-                                {
-                                    self.play();
-                                }
-                                if skin::transport_key(ui, self.skin, TransportKey::Pause, self.paused)
-                                    .on_hover_text("Pause : la lecture reprend au même endroit")
-                                    .clicked()
-                                {
-                                    if self.paused {
-                                        self.play();
-                                    } else {
-                                        self.pause();
-                                    }
-                                }
-                            });
-                        });
                     ui.add_space(14.0);
                     // Réglages
                     ui.vertical(|ui| {
@@ -2324,6 +2327,18 @@ impl eframe::App for App {
                     .id_salt("editor-scroll")
                     .show(ui, |ui| self.editor_ui(ui));
             });
+        egui::Panel::bottom("transport-keys").show(ui, |ui| {
+            ui.add_space(6.0);
+            ui.vertical_centered(|ui| {
+                // Largeur fixe pour que le bloc des 4 touches soit centré.
+                ui.allocate_ui_with_layout(
+                    egui::vec2(380.0, 80.0),
+                    egui::Layout::top_down(egui::Align::Center),
+                    |ui| self.transport_keys(ui),
+                );
+            });
+            ui.add_space(6.0);
+        });
         egui::CentralPanel::default().show(ui, |ui| {
             self.transport_ui(ui);
             ui.separator();
