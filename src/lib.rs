@@ -5,6 +5,7 @@
 //! - [`sequencer`] : horloge 96 PPQN, swing 50–75 %, patterns en grille de pas.
 //! - [`engine`] : voix, mixage et transport, appelé par le thread audio.
 //! - [`machine`] : MPC60, SP-1200, MPC3000 (couleur, polyphonie, horloge).
+//! - `stems` (feature `stems`) : séparation voix / batterie / basse / autres (HT-Demucs).
 //! - [`synth`] : petite batterie synthétique pour tester sans samples.
 
 pub mod dsp;
@@ -14,6 +15,8 @@ pub mod fx;
 pub mod machine;
 pub mod sample;
 pub mod sequencer;
+#[cfg(feature = "stems")]
+pub mod stems;
 pub mod synth;
 pub mod tempo;
 
