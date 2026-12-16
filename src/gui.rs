@@ -52,7 +52,7 @@ const PAD_LABELS_AZERTY: [&str; NUM_PADS] = [
 /// Un pad : le son d'origine (pour pouvoir recalculer la couleur) et sa version prête à jouer.
 /// Un pad : le son d'origine (pour recalculer la couleur), le son préparé entier, la zone jouée
 /// et les réglages de mixage.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Pad {
     name: String,
     /// Piste coupée dans le séquenceur.
@@ -71,6 +71,72 @@ struct Pad {
     /// Fichier d'origine, pour la sauvegarde du projet.
     path: Option<PathBuf>,
 }
+
+/// Tout ce qu'une opération peut changer, pour Annuler / Rétablir (Cmd+Z / Cmd+Maj+Z).
+#[derive(Clone)]
+struct Snapshot {
+    pads: Vec<Pad>,
+    sequences: Vec<Sequence>,
+    current: usize,
+    song: Vec<SongStep>,
+    song_mode: bool,
+    bpm: f32,
+    swing: f32,
+    machine: Machine,
+    colour_on: bool,
+    skin: Skin,
+    fx: FxParams,
+    quantize: Quantize,
+    default_velocity: u8,
+    repeat_rate: Quantize,
+    visible_rows: usize,
+}
+
+fn same_arc<T>(a: &Option<Arc<T>>, b: &Option<Arc<T>>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+fn same_pad(a: &Pad, b: &Pad) -> bool {
+    a.name == b.name
+        && a.muted == b.muted
+        && a.solo == b.solo
+        && a.start == b.start
+        && a.end == b.end
+        && a.looping == b.looping
+        && a.params == b.params
+        && same_arc(&a.full, &b.full)
+        && same_arc(&a.prepared, &b.prepared)
+}
+
+/// Fichier de la sauvegarde automatique (projet complet, sons enregistrés à côté).
+fn autosave_path() -> Option<PathBuf> {
+    Skin::settings_dir().map(|d| d.join("secours").join("session.mpcproj"))
+}
+
+/// Au lancement, la sauvegarde de la session précédente est mise de côté (dossier
+/// « secours-precedent ») : la nouvelle session peut se sauvegarder sans l'écraser, même si
+/// l'on ne répond pas tout de suite à la proposition de reprise. Renvoie le projet à reprendre.
+fn set_aside_previous_session() -> Option<PathBuf> {
+    let current = autosave_path()?;
+    let dir = current.parent()?;
+    let aside = dir.with_file_name("secours-precedent");
+    if current.exists() {
+        let _ = std::fs::remove_dir_all(&aside);
+        std::fs::rename(dir, &aside).ok()?;
+    }
+    let previous = aside.join("session.mpcproj");
+    previous.exists().then_some(previous)
+}
+
+/// Intervalle de la sauvegarde automatique.
+const AUTOSAVE_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Nombre d'opérations qu'on peut annuler.
+const UNDO_DEPTH: usize = 200;
 
 const PEAK_COLUMNS: usize = 1024;
 
@@ -186,6 +252,18 @@ pub struct App {
     project_path: Option<PathBuf>,
     updater: Updater,
     update_dismissed: bool,
+    /// État après la dernière opération enregistrée, et piles Annuler / Rétablir.
+    last_state: Option<Snapshot>,
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+    /// Compteur de modifications (pour la sauvegarde automatique).
+    changes: u64,
+    ui_ctx: egui::Context,
+    /// Sauvegarde automatique : nombre de modifications déjà écrites, et quand.
+    autosaved_changes: u64,
+    last_autosave: Instant,
+    /// Une session précédente peut être reprise (fenêtre au démarrage).
+    recovery: Option<PathBuf>,
 }
 
 /// Cherche un dossier d'exemples : à côté du dossier courant (développement) ou dans
@@ -294,9 +372,19 @@ impl App {
             project_path: None,
             updater: Updater::default(),
             update_dismissed: false,
+            last_state: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            changes: 0,
+            ui_ctx: ui_ctx.clone(),
+            autosaved_changes: 0,
+            last_autosave: Instant::now(),
+            recovery: set_aside_previous_session(),
         };
         // Au démarrage de l'app Mac, on regarde s'il existe une nouvelle version.
-        if update::current_bundle().is_some() || std::env::var_os("MPC_SAMPLER_CHECK_UPDATE").is_some() {
+        if update::current_bundle().is_some()
+            || std::env::var_os("MPC_SAMPLER_CHECK_UPDATE").is_some()
+        {
             app.updater.check(&ui_ctx);
         }
         match kit.or_else(|| find_resource("kit-acoustique")) {
@@ -1160,6 +1248,21 @@ impl App {
     /// Barre de la séquence : choix parmi 99, nom, longueur, quantification, vélocité.
     fn sequence_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
+            if ui
+                .add_enabled(!self.undo.is_empty(), egui::Button::new("↶"))
+                .on_hover_text("Annuler la dernière opération (Cmd+Z)")
+                .clicked()
+            {
+                self.undo();
+            }
+            if ui
+                .add_enabled(!self.redo.is_empty(), egui::Button::new("↷"))
+                .on_hover_text("Rétablir (Cmd+Maj+Z)")
+                .clicked()
+            {
+                self.redo();
+            }
+            ui.separator();
             ui.label("Séquence");
             let mut cur = self.current;
             egui::ComboBox::from_id_salt("sequence")
@@ -1911,13 +2014,11 @@ impl App {
                     let m = ui
                         .add_sized(
                             [24.0, row_h - 2.0],
-                            egui::Button::new(
-                                egui::RichText::new("M").strong().color(if muted {
-                                    Color32::WHITE
-                                } else {
-                                    Color32::GRAY
-                                }),
-                            )
+                            egui::Button::new(egui::RichText::new("M").strong().color(if muted {
+                                Color32::WHITE
+                            } else {
+                                Color32::GRAY
+                            }))
                             .fill(if muted {
                                 Color32::from_rgb(190, 40, 40)
                             } else {
@@ -1937,13 +2038,11 @@ impl App {
                     let so = ui
                         .add_sized(
                             [24.0, row_h - 2.0],
-                            egui::Button::new(
-                                egui::RichText::new("S").strong().color(if solo {
-                                    Color32::BLACK
-                                } else {
-                                    Color32::GRAY
-                                }),
-                            )
+                            egui::Button::new(egui::RichText::new("S").strong().color(if solo {
+                                Color32::BLACK
+                            } else {
+                                Color32::GRAY
+                            }))
                             .fill(if solo {
                                 Color32::from_rgb(245, 200, 40)
                             } else {
@@ -2225,6 +2324,173 @@ impl App {
 }
 
 impl App {
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            pads: self.pads.clone(),
+            sequences: self.sequences.clone(),
+            current: self.current,
+            song: self.song.clone(),
+            song_mode: self.song_mode,
+            bpm: self.bpm,
+            swing: self.swing,
+            machine: self.machine,
+            colour_on: self.colour_on,
+            skin: self.skin,
+            fx: self.fx,
+            quantize: self.quantize,
+            default_velocity: self.default_velocity,
+            repeat_rate: self.repeat_rate,
+            visible_rows: self.visible_rows,
+        }
+    }
+
+    /// L'état actuel diffère-t-il de `s` ?
+    fn differs_from(&self, s: &Snapshot) -> bool {
+        self.current != s.current
+            || self.song_mode != s.song_mode
+            || self.bpm != s.bpm
+            || self.swing != s.swing
+            || self.machine != s.machine
+            || self.colour_on != s.colour_on
+            || self.skin != s.skin
+            || self.fx != s.fx
+            || self.quantize != s.quantize
+            || self.default_velocity != s.default_velocity
+            || self.repeat_rate != s.repeat_rate
+            || self.visible_rows != s.visible_rows
+            || self.song != s.song
+            || self.sequences != s.sequences
+            || self.pads.len() != s.pads.len()
+            || self.pads.iter().zip(&s.pads).any(|(a, b)| !same_pad(a, b))
+    }
+
+    /// À la fin de chaque image : si quelque chose a changé (et qu'aucun geste n'est en cours),
+    /// l'état précédent part dans la pile Annuler.
+    fn track_changes(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.pointer.any_down()) {
+            return;
+        }
+        let changed = match &self.last_state {
+            Some(last) => self.differs_from(last),
+            None => true,
+        };
+        if !changed {
+            return;
+        }
+        let now = self.snapshot();
+        if let Some(prev) = self.last_state.replace(now) {
+            self.undo.push(prev);
+            if self.undo.len() > UNDO_DEPTH {
+                self.undo.remove(0);
+            }
+            self.redo.clear();
+            self.changes += 1;
+        }
+    }
+
+    /// Écrit la session dans le fichier de secours si elle a changé depuis la dernière fois.
+    fn autosave(&mut self, force: bool) {
+        if self.changes == self.autosaved_changes
+            || (!force && self.last_autosave.elapsed() < AUTOSAVE_EVERY)
+        {
+            return;
+        }
+        let Some(path) = autosave_path() else {
+            return;
+        };
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        self.last_autosave = Instant::now();
+        if self.write_project(&path).is_ok() {
+            self.autosaved_changes = self.changes;
+        }
+    }
+
+    /// Fenêtre « Reprendre la session précédente ? » au démarrage.
+    fn recovery_window(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.recovery.clone() else {
+            return;
+        };
+        egui::Window::new("Session précédente")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.label("Une sauvegarde automatique de ta dernière session existe.");
+                ui.label("Veux-tu reprendre là où tu en étais ?");
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button("↺ Reprendre").clicked() {
+                        self.recovery = None;
+                        self.open_project(&path);
+                        // Le fichier de secours n'est pas « le » projet : Cmd+S demandera où enregistrer.
+                        self.project_path = None;
+                        self.status = "Session précédente reprise".into();
+                    }
+                    if ui.button("Nouvelle session").clicked() {
+                        self.recovery = None;
+                    }
+                });
+            });
+    }
+
+    fn undo(&mut self) {
+        let Some(prev) = self.undo.pop() else {
+            self.status = "Rien à annuler".into();
+            return;
+        };
+        self.redo.push(self.snapshot());
+        self.restore(prev);
+        self.status = "Annulé".into();
+    }
+
+    fn redo(&mut self) {
+        let Some(next) = self.redo.pop() else {
+            self.status = "Rien à rétablir".into();
+            return;
+        };
+        self.undo.push(self.snapshot());
+        self.restore(next);
+        self.status = "Rétabli".into();
+    }
+
+    /// Remet l'app dans l'état `s` et renvoie tout au moteur.
+    fn restore(&mut self, s: Snapshot) {
+        let skin_changed = self.skin != s.skin;
+        self.pads = s.pads.clone();
+        self.sequences = s.sequences.clone();
+        self.current = s.current.min(self.sequences.len().saturating_sub(1));
+        self.song = s.song.clone();
+        self.song_mode = s.song_mode;
+        self.bpm = s.bpm;
+        self.swing = s.swing;
+        self.machine = s.machine;
+        self.colour_on = s.colour_on;
+        self.skin = s.skin;
+        self.fx = s.fx;
+        self.quantize = s.quantize;
+        self.default_velocity = s.default_velocity;
+        self.repeat_rate = s.repeat_rate;
+        self.visible_rows = s.visible_rows;
+        for pad in 0..self.pads.len() {
+            let sample = self.pads[pad]
+                .prepared
+                .clone()
+                .unwrap_or_else(|| Arc::new(Sample::new("", Vec::new())));
+            self.ctrl.send(Command::SetSample { pad, sample });
+            self.apply_params(pad);
+        }
+        self.push_all();
+        self.push_mutes();
+        if skin_changed {
+            self.skin.apply(&self.ui_ctx);
+        }
+        self.save_prefs();
+        self.last_state = Some(s);
+        self.changes += 1;
+    }
+
     /// Piste réellement coupée : mute, ou une autre piste est en solo.
     fn silenced(&self, pad: usize) -> bool {
         let any_solo = self.pads.iter().any(|p| p.solo);
@@ -2256,7 +2522,10 @@ impl App {
         // La note visée existe-t-elle encore ?
         if let Some((s, pad, t0, t1)) = self.vel_target {
             let alive = s == self.current
-                && self.sequences.get(s).is_some_and(|q| q.velocity_in(pad, t0, t1) > 0);
+                && self
+                    .sequences
+                    .get(s)
+                    .is_some_and(|q| q.velocity_in(pad, t0, t1) > 0);
             if !alive {
                 self.vel_target = None;
             }
@@ -2316,7 +2585,10 @@ impl App {
                 ui.weak("à jour");
             }
             UpdateState::Available(r) => {
-                if ui.button(format!("⬆ Version {} disponible", r.version)).clicked() {
+                if ui
+                    .button(format!("⬆ Version {} disponible", r.version))
+                    .clicked()
+                {
                     self.update_dismissed = false;
                 }
             }
@@ -2338,7 +2610,10 @@ impl App {
     fn update_window(&mut self, ctx: &egui::Context) {
         let state = self.updater.state();
         if self.update_dismissed
-            || matches!(state, UpdateState::Idle | UpdateState::Checking | UpdateState::UpToDate)
+            || matches!(
+                state,
+                UpdateState::Idle | UpdateState::Checking | UpdateState::UpToDate
+            )
         {
             return;
         }
@@ -2356,9 +2631,11 @@ impl App {
                         ui.label(format!("Tu as la version {}.", update::VERSION));
                         if !r.notes.trim().is_empty() {
                             ui.add_space(4.0);
-                            egui::ScrollArea::vertical().max_height(160.0).show(ui, |ui| {
-                                ui.label(r.notes.trim());
-                            });
+                            egui::ScrollArea::vertical()
+                                .max_height(160.0)
+                                .show(ui, |ui| {
+                                    ui.label(r.notes.trim());
+                                });
                         }
                         ui.add_space(6.0);
                         match update::can_install() {
@@ -2374,7 +2651,9 @@ impl App {
                             }
                             other => {
                                 if let Err(why) = other {
-                                    ui.label(format!("Installation automatique impossible : {why}."));
+                                    ui.label(format!(
+                                        "Installation automatique impossible : {why}."
+                                    ));
                                 }
                                 ui.horizontal(|ui| {
                                     ui.hyperlink_to("Télécharger depuis GitHub", &r.page);
@@ -2432,6 +2711,7 @@ impl eframe::App for App {
             let mut up: Vec<usize> = Vec::new();
             let mut space = false;
             let mut save = false;
+            let (mut undo_key, mut redo_key) = (false, false);
             ctx.input(|i| {
                 for ev in &i.events {
                     if let egui::Event::Key {
@@ -2445,6 +2725,14 @@ impl eframe::App for App {
                     {
                         if modifiers.command || modifiers.ctrl {
                             save |= *pressed && *key == egui::Key::S;
+                            if *pressed && *key == egui::Key::Z {
+                                if modifiers.shift {
+                                    redo_key = true;
+                                } else {
+                                    undo_key = true;
+                                }
+                            }
+                            redo_key |= *pressed && *key == egui::Key::Y;
                             continue;
                         }
                         if *key == egui::Key::Space {
@@ -2467,6 +2755,12 @@ impl eframe::App for App {
             }
             if save {
                 self.save_project_dialog(false);
+            }
+            if undo_key {
+                self.undo();
+            }
+            if redo_key {
+                self.redo();
             }
             for pad in down {
                 if !self.held[pad] {
@@ -2558,6 +2852,13 @@ impl eframe::App for App {
         });
         if self.playing {
             ctx.request_repaint();
+        }
+        self.recovery_window(&ctx);
+        self.track_changes(&ctx);
+        let closing = ctx.input(|i| i.viewport().close_requested());
+        self.autosave(closing);
+        if self.changes != self.autosaved_changes {
+            ctx.request_repaint_after(AUTOSAVE_EVERY);
         }
     }
 }

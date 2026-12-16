@@ -141,6 +141,11 @@ impl Skin {
         ctx.set_visuals_of(egui::Theme::Light, v);
     }
 
+    /// Dossier des réglages de l'app (et de la sauvegarde automatique).
+    pub fn settings_dir() -> Option<PathBuf> {
+        Self::settings_path().and_then(|p| p.parent().map(|d| d.to_path_buf()))
+    }
+
     fn settings_path() -> Option<PathBuf> {
         let home = std::env::var_os("HOME").map(PathBuf::from)?;
         let dir = if cfg!(target_os = "macos") {
