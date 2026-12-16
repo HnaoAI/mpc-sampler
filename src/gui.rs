@@ -37,7 +37,7 @@ use crate::sequencer::{
 };
 use crate::skin::{self, Skin, TransportKey};
 use crate::synth;
-use crate::tempo::{self, TempoEstimate};
+use crate::tempo::{self, LoopAnchor, TempoEstimate};
 use crate::update::{self, UpdateState, Updater};
 use serde::{Deserialize, Serialize};
 
@@ -275,6 +275,10 @@ pub struct App {
     tab: Tab,
     fx: FxParams,
     onset_sensitivity: f32,
+    /// Départ des boucles automatiques (début de la zone ou premier coup).
+    loop_anchor: LoopAnchor,
+    /// Premier coup après DÉBUT, mémorisé : (pad, son, début, fin) → position.
+    first_hit: Option<(TempoKey, Option<usize>)>,
     rec_inputs: Vec<String>,
     rec_input: usize,
     rec_threshold: f32,
@@ -407,6 +411,8 @@ impl App {
             tab: Tab::Sample,
             fx: FxParams::default(),
             onset_sensitivity: 0.5,
+            loop_anchor: LoopAnchor::default(),
+            first_hit: None,
             tempo: None,
             rec_inputs: Vec::new(),
             rec_input: 0,
@@ -1837,6 +1843,92 @@ impl App {
                 self.ctrl.send(Command::SetTempo(self.bpm));
                 self.status = format!("Tempo du projet : {:.2} BPM (tempo du son)", self.bpm);
             }
+        });
+        let sound_bpm = est.map(|e| e.bpm * *factor);
+        self.auto_loop_ui(ui, full, sound_bpm);
+    }
+
+    /// Ligne « Boucle auto » : règle DÉBUT–FIN sur 1 ou 2 mesures à 4 temps (240 / BPM secondes
+    /// par mesure) au tempo du son, ou à celui du projet si le son n'en a pas, et coche Boucle.
+    fn auto_loop_ui(&mut self, ui: &mut egui::Ui, full: &Arc<Sample>, sound_bpm: Option<f32>) {
+        let pad = self.selected;
+        let (bpm, source) = match sound_bpm {
+            Some(b) => (b, "tempo du son"),
+            None => (self.bpm, "tempo du projet"),
+        };
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Boucle auto").strong());
+            let (start, end) = (
+                self.pads[pad].start,
+                self.pads[pad].end.min(full.data.len()),
+            );
+            // Le premier coup est cherché dans la zone, une seule fois par réglage de la zone.
+            let from = match self.loop_anchor {
+                LoopAnchor::ZoneStart => Some(start),
+                LoopAnchor::FirstHit => {
+                    let key = (pad, Arc::as_ptr(&full.data) as usize, start, end);
+                    if self.first_hit.is_none_or(|(k, _)| k != key) {
+                        let hit = (start < end)
+                            .then(|| tempo::first_hit(&full.data[start..end], self.sample_rate))
+                            .flatten()
+                            .map(|h| start + h);
+                        self.first_hit = Some((key, hit));
+                    }
+                    self.first_hit.and_then(|(_, h)| h)
+                }
+            };
+            for bars in [1u32, 2] {
+                let result = match from {
+                    Some(from) => tempo::auto_loop(
+                        &full.data,
+                        self.sample_rate,
+                        from,
+                        bpm,
+                        bars,
+                        LoopAnchor::ZoneStart,
+                    ),
+                    None => Err(tempo::AutoLoopError::NoHit),
+                };
+                let secs = tempo::bar_seconds(bpm) * bars as f64;
+                let text = format!("⟲ {bars} mesure{}", if bars > 1 { "s" } else { "" });
+                let hover = match &result {
+                    Ok(_) => format!(
+                        "Zone de {secs:.3} s ({} temps à {bpm:.1} BPM, {source}) à partir du \
+                         {}, puis Boucle cochée. Cmd+Z pour annuler.",
+                        4 * bars,
+                        self.loop_anchor.label()
+                    ),
+                    Err(e) => format!("Impossible : {e}."),
+                };
+                let resp = ui
+                    .add_enabled(result.is_ok(), egui::Button::new(text))
+                    .on_hover_text(&hover)
+                    .on_disabled_hover_text(&hover);
+                if resp.clicked() {
+                    if let Ok((a, b)) = result {
+                        let p = &mut self.pads[pad];
+                        p.start = a;
+                        p.end = b;
+                        p.looping = true;
+                        self.apply_region(pad);
+                        self.wave_view.show(a, b);
+                        self.status = format!(
+                            "Boucle de {bars} mesure{} ({secs:.3} s à {bpm:.1} BPM) sur le pad {}",
+                            if bars > 1 { "s" } else { "" },
+                            pad + 1
+                        );
+                    }
+                }
+            }
+            ui.label("calée sur");
+            egui::ComboBox::from_id_salt("loop_anchor")
+                .selected_text(self.loop_anchor.label())
+                .show_ui(ui, |ui| {
+                    for a in [LoopAnchor::ZoneStart, LoopAnchor::FirstHit] {
+                        ui.selectable_value(&mut self.loop_anchor, a, a.label());
+                    }
+                });
+            ui.label(egui::RichText::new(format!("· {bpm:.1} BPM ({source})")).weak());
         });
     }
 

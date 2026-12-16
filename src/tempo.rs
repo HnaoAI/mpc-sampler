@@ -118,6 +118,106 @@ pub fn estimate_bpm(data: &[f32], sample_rate: u32) -> Option<TempoEstimate> {
     })
 }
 
+/// Durée d'une mesure à 4 temps, en secondes.
+pub fn bar_seconds(bpm: f32) -> f64 {
+    240.0 / bpm as f64
+}
+
+/// Où commence une boucle automatique.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum LoopAnchor {
+    /// Au marqueur DÉBUT de la zone.
+    #[default]
+    ZoneStart,
+    /// Au premier coup entendu après DÉBUT (le silence de tête est sauté).
+    FirstHit,
+}
+
+impl LoopAnchor {
+    pub fn label(self) -> &'static str {
+        match self {
+            LoopAnchor::ZoneStart => "début de la zone",
+            LoopAnchor::FirstHit => "premier coup",
+        }
+    }
+}
+
+/// Pourquoi une boucle automatique n'a pas pu être faite.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AutoLoopError {
+    /// Tempo absent ou hors limites.
+    NoTempo,
+    /// Rien d'audible après le point de départ.
+    NoHit,
+    /// Le son ne dure pas assez après le départ : `bars` mesures seulement.
+    TooShort { bars: f32 },
+}
+
+impl std::fmt::Display for AutoLoopError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AutoLoopError::NoTempo => write!(f, "pas de tempo pour calculer la mesure"),
+            AutoLoopError::NoHit => write!(f, "aucun coup après le marqueur DÉBUT"),
+            AutoLoopError::TooShort { bars } => {
+                write!(
+                    f,
+                    "son trop court : {bars:.2} mesure(s) disponible(s) après le départ"
+                )
+            }
+        }
+    }
+}
+
+/// Zone d'une boucle de `bars` mesures à 4 temps au tempo `bpm` : elle part de `from` (ou du
+/// premier coup après `from`) et dure exactement `bars × 240 / bpm` secondes, arrondi à
+/// l'échantillon. Renvoie `(début, fin)` en échantillons dans `data`.
+pub fn auto_loop(
+    data: &[f32],
+    sample_rate: u32,
+    from: usize,
+    bpm: f32,
+    bars: u32,
+    anchor: LoopAnchor,
+) -> Result<(usize, usize), AutoLoopError> {
+    if !(bpm.is_finite() && (20.0..=400.0).contains(&bpm)) || sample_rate == 0 || bars == 0 {
+        return Err(AutoLoopError::NoTempo);
+    }
+    let from = from.min(data.len());
+    let start = match anchor {
+        LoopAnchor::ZoneStart => from,
+        LoopAnchor::FirstHit => {
+            from + first_hit(&data[from..], sample_rate).ok_or(AutoLoopError::NoHit)?
+        }
+    };
+    let bar = bar_seconds(bpm) * sample_rate as f64;
+    let len = (bar * bars as f64).round() as usize;
+    let available = data.len() - start;
+    if len > available {
+        return Err(AutoLoopError::TooShort {
+            bars: (available as f64 / bar) as f32,
+        });
+    }
+    Ok((start, start + len))
+}
+
+/// Début du premier coup : le premier passage au-dessus de 10 % du maximum, reculé jusqu'au
+/// premier échantillon après le dernier quasi-silence (1 % du maximum) des 10 ms qui précèdent, pour ne pas
+/// couper la montée de l'attaque.
+pub fn first_hit(data: &[f32], sample_rate: u32) -> Option<usize> {
+    let peak = data.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+    if peak < 1e-4 {
+        return None;
+    }
+    let loud = data.iter().position(|x| x.abs() >= 0.1 * peak)?;
+    let back = (sample_rate as usize / 100).max(1);
+    let lo = loud.saturating_sub(back);
+    let quiet = data[lo..loud]
+        .iter()
+        .rposition(|x| x.abs() < 0.01 * peak)
+        .map_or(lo, |i| lo + i + 1);
+    Some(quiet)
+}
+
 /// Pas d'analyse en échantillons (~5 ms).
 fn hop_size(sample_rate: u32) -> usize {
     ((sample_rate as f32 / ENV_RATE).round() as usize).max(1)
@@ -510,6 +610,88 @@ mod tests {
             if let Some(e) = estimate_bpm(&d, SR) {
                 assert_eq!(e.reliability(), "faible", "graine {seed:x} → {e:?}");
             }
+        }
+    }
+
+    #[test]
+    fn a_bar_lasts_240_over_bpm() {
+        assert!((bar_seconds(120.0) - 2.0).abs() < 1e-9);
+        assert!((bar_seconds(90.0) - 240.0 / 90.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn auto_loop_from_the_zone_start_is_one_or_two_bars_long() {
+        let data = vec![0.1f32; SR as usize * 10];
+        let (a, b) = auto_loop(&data, SR, 1000, 90.0, 1, LoopAnchor::ZoneStart).unwrap();
+        assert_eq!(a, 1000);
+        assert_eq!(b - a, (240.0 / 90.0 * SR as f64).round() as usize);
+        let (a2, b2) = auto_loop(&data, SR, 1000, 90.0, 2, LoopAnchor::ZoneStart).unwrap();
+        assert_eq!(a2, 1000);
+        assert_eq!(b2 - a2, (480.0 / 90.0 * SR as f64).round() as usize);
+    }
+
+    #[test]
+    fn auto_loop_skips_leading_silence_to_the_first_hit() {
+        let mut data = vec![0.0f32; SR as usize * 6];
+        let hit = 12_345;
+        for i in 0..2000 {
+            data[hit + i] = 0.9 * (-(i as f32) / 300.0).exp() * if i % 2 == 0 { 1.0 } else { -1.0 };
+        }
+        // Un peu de souffle avant le coup : ignoré.
+        for x in data[..hit].iter_mut().step_by(7) {
+            *x = 0.003;
+        }
+        assert_eq!(first_hit(&data, SR), Some(hit));
+        let (a, b) = auto_loop(&data, SR, 0, 120.0, 1, LoopAnchor::FirstHit).unwrap();
+        assert_eq!((a, b), (hit, hit + 2 * SR as usize));
+        // Le départ est cherché après DÉBUT, pas avant.
+        let (a, _) =
+            auto_loop(&data, SR, hit + 5000, 120.0, 1, LoopAnchor::FirstHit).unwrap_or((0, 0));
+        assert_ne!(a, hit);
+    }
+
+    #[test]
+    fn auto_loop_refuses_what_it_cannot_do() {
+        let data = vec![0.2f32; SR as usize * 3]; // 3 s : une mesure à 120, pas deux
+        assert!(auto_loop(&data, SR, 0, 120.0, 1, LoopAnchor::ZoneStart).is_ok());
+        match auto_loop(&data, SR, 0, 120.0, 2, LoopAnchor::ZoneStart) {
+            Err(AutoLoopError::TooShort { bars }) => assert!((bars - 1.5).abs() < 0.01),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            auto_loop(&data, SR, 0, f32::NAN, 1, LoopAnchor::ZoneStart),
+            Err(AutoLoopError::NoTempo)
+        );
+        let silence = vec![0.0f32; SR as usize * 5];
+        assert_eq!(
+            auto_loop(&silence, SR, 0, 120.0, 1, LoopAnchor::FirstHit),
+            Err(AutoLoopError::NoHit)
+        );
+    }
+
+    /// De bout en bout : on rend 4 mesures de boom bap précédées d'un blanc, on détecte le tempo,
+    /// on fait une boucle d'une mesure au premier coup : elle tombe pile sur la première mesure
+    /// et son tempo, mesuré à nouveau, est le même.
+    #[test]
+    fn auto_loop_on_a_rendered_groove() {
+        let bpm = 92.0;
+        let groove = render(BOOM_BAP, bpm, 50.0, 4, 0.0);
+        let lead = SR as usize / 4;
+        let mut data = vec![0.0f32; lead];
+        data.extend_from_slice(&groove);
+        let est = estimate_bpm(&data[lead..], SR).expect("tempo");
+        assert!(close(est.bpm, bpm, 0.3), "{est:?}");
+        for bars in [1u32, 2] {
+            let (a, b) = auto_loop(&data, SR, 0, est.bpm, bars, LoopAnchor::FirstHit).unwrap();
+            assert!(
+                a.abs_diff(lead) <= SR as usize / 200,
+                "départ {a} vs {lead}"
+            );
+            let secs = (b - a) as f32 / SR as f32;
+            assert!(close(secs, bars as f32 * 240.0 / bpm, 0.01), "{secs}");
+            let again = estimate_bpm(&data[a..b], SR).expect("tempo de la boucle");
+            assert_eq!(again.loop_beats, Some(4 * bars), "{again:?}");
+            assert!(close(again.bpm, bpm, 0.3), "{again:?}");
         }
     }
 }

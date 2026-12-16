@@ -140,6 +140,12 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 - « ⇥ Appliquer au projet » règle le tempo du projet sur celui du son. Cmd + Z annule.
 - Sur un son sans rythme (nappe, coup isolé, voix), l'app l'indique plutôt que d'inventer un tempo.
 
+# Boucle auto (1 ou 2 mesures)
+- Sous le tempo du son, « ⟲ 1 mesure » et « ⟲ 2 mesures » règlent DÉBUT et FIN sur une boucle exacte et cochent « Boucle ». Une mesure à 4 temps dure 240 ÷ BPM secondes (2,61 s à 92 BPM).
+- « calée sur » : la boucle part du marqueur DÉBUT, ou du premier coup qui suit (le silence du début est sauté).
+- Le calcul prend le tempo du son (avec ×2 / ÷2 si tu les as utilisés), ou celui du projet si le son n'a pas de tempo net.
+- Pour une autre boucle plus loin dans le son, place d'abord DÉBUT à l'endroit voulu. Si le son est trop court, le bouton est grisé et son info-bulle dit combien de mesures il reste. Cmd + Z annule.
+
 # Zoomer pour découper précisément
 - Pince le trackpad ou fais Cmd + molette sur la forme d'onde : le zoom se fait autour du pointeur, jusqu'à voir chaque échantillon.
 - Glisse à deux doigts vers la gauche ou la droite (ou utilise la barre sous le son) pour te déplacer.
