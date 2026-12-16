@@ -32,6 +32,9 @@ pub struct PadParams {
     /// Envois vers la réverbération et le delay, 0 à 1.
     pub reverb_send: f32,
     pub delay_send: f32,
+    /// Accord en demi-tons (-24 à +24). Comme sur les machines d'origine, le son est relu plus
+    /// vite ou plus lentement : il change aussi de durée.
+    pub tune: f32,
 }
 
 impl Default for PadParams {
@@ -44,6 +47,7 @@ impl Default for PadParams {
             resonance: 0.2,
             reverb_send: 0.0,
             delay_send: 0.0,
+            tune: 0.0,
         }
     }
 }
@@ -136,8 +140,17 @@ struct Voice {
     pad: usize,
     sample: Arc<Sample>,
     pos: usize,
+    /// Partie fractionnaire de la position de lecture.
+    frac: f64,
+    /// Pas de lecture : 1 = hauteur d'origine, 2 = une octave plus haut.
+    step: f64,
     gain: f32,
     age: u64,
+}
+
+/// Rapport de vitesse de lecture pour un accord en demi-tons.
+pub fn tune_ratio(semitones: f32) -> f64 {
+    2f64.powf(semitones.clamp(-24.0, 24.0) as f64 / 12.0)
 }
 
 pub struct Engine {
@@ -364,6 +377,8 @@ impl Engine {
         let voice = Voice {
             pad,
             pos: sample.start,
+            frac: 0.0,
+            step: tune_ratio(self.pad_params.get(pad).map_or(0.0, |p| p.tune)),
             sample,
             gain,
             age: self.voice_counter,
@@ -488,6 +503,7 @@ impl Engine {
                 }
             }
             let mut bus = [0.0f32; NUM_PADS];
+            let interpolate = self.machine.interpolates();
             for v in self.voices.iter_mut() {
                 let s = &v.sample;
                 // Micro-fondus (1 ms) aux bords d'une zone coupée, pour éviter les clics.
@@ -507,10 +523,30 @@ impl Engine {
                     };
                     from_start.min(to_end).min(1.0)
                 };
-                bus[v.pad] += s.data[v.pos] * v.gain * env;
-                v.pos += 1;
+                let x = if !interpolate || v.frac == 0.0 {
+                    // SP-1200 : on relit l'échantillon tel quel (« drop-sample »), d'où le grain
+                    // et le repliement quand le son est accordé.
+                    s.data[v.pos]
+                } else {
+                    // MPC60 / MPC3000 : interpolation linéaire entre deux échantillons.
+                    let next = if v.pos + 1 < s.end {
+                        s.data[v.pos + 1]
+                    } else if s.looping {
+                        s.data[s.start]
+                    } else {
+                        0.0
+                    };
+                    let t = v.frac as f32;
+                    s.data[v.pos] * (1.0 - t) + next * t
+                };
+                bus[v.pad] += x * v.gain * env;
+                v.frac += v.step;
+                let whole = v.frac.floor();
+                v.frac -= whole;
+                v.pos += whole as usize;
                 if v.pos >= s.end && s.looping {
-                    v.pos = s.start;
+                    let len = s.region_len().max(1);
+                    v.pos = s.start + (v.pos - s.start) % len;
                 }
             }
             self.voices.retain(|v| v.pos < v.sample.end);
@@ -819,5 +855,54 @@ mod tests {
             .collect();
         assert!(ticks.contains(&(0, 28)), "{ticks:?}"); // 25 -> 24, puis swing
         assert!(ticks.contains(&(1, 28)), "{ticks:?}");
+    }
+
+    #[test]
+    fn tune_changes_playback_speed() {
+        let mut e = Engine::new(9600);
+        e.set_sample(0, Arc::new(Sample::new("long", vec![0.5; 1200])));
+        e.set_pad_params(
+            0,
+            PadParams {
+                tune: 12.0,
+                ..Default::default()
+            },
+        );
+        e.trigger(0, 127);
+        let mut out = vec![0.0f32; 2 * 1000];
+        e.process(&mut out, 2);
+        // Une octave plus haut : le son de 1200 échantillons dure 600 échantillons.
+        let last = out.chunks(2).rposition(|f| f[0].abs() > 1e-6).unwrap();
+        assert!((595..=605).contains(&last), "{last}");
+        assert!((tune_ratio(-12.0) - 0.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn sp1200_reads_without_interpolation() {
+        // Rampe 0, 1, 2… relue à 1,5× : en SP-1200 on n'obtient que des valeurs de la rampe.
+        let ramp: Vec<f32> = (0..400).map(|i| i as f32 / 1000.0).collect();
+        let render = |m: Machine| {
+            let mut e = Engine::new(9600);
+            e.master_gain = 1.0;
+            e.set_machine(m);
+            e.set_sample(0, Arc::new(Sample::new("rampe", ramp.clone())));
+            e.set_pad_params(
+                0,
+                PadParams {
+                    tune: 12.0 * 1.5f32.log2(),
+                    pan: 0.0,
+                    ..Default::default()
+                },
+            );
+            e.trigger(0, 127);
+            let mut out = vec![0.0f32; 2 * 100];
+            e.process(&mut out, 2);
+            out.chunks(2).map(|f| f[0]).collect::<Vec<f32>>()
+        };
+        let sp = render(Machine::Sp1200);
+        let mpc = render(Machine::Mpc3000);
+        // Échantillon 1 : position 1,5. SP-1200 relit l'échantillon 1, MPC3000 interpole.
+        assert!((sp[1] - sp[0]).abs() > 0.0);
+        assert_ne!(sp[1], mpc[1]);
     }
 }

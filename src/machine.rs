@@ -88,6 +88,11 @@ impl Machine {
         }
     }
 
+    /// Interpolation à la lecture d'un son accordé. Le SP-1200 n'interpole pas (« drop-sample »).
+    pub fn interpolates(self) -> bool {
+        !matches!(self, Machine::Sp1200)
+    }
+
     pub fn clock(self) -> ClockModel {
         match self {
             Machine::Mpc60 | Machine::Mpc3000 => ClockModel {

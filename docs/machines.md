@@ -39,9 +39,15 @@ enregistré dans le projet (`.mpcproj`).
 - 32 voix, 96 PPQN, swing 50–75 % comme la MPC60 (même concepteur, Roger Linn).
 - Le filtre résonant par voix correspond au filtre par pad déjà présent dans l'onglet du pad.
 
+## Accord des pads
+
+Chaque pad a un réglage « Accord » de -24 à +24 demi-tons : le son est relu plus vite ou plus
+lentement, comme sur les machines d'origine (il change aussi de durée). En MPC60 et MPC3000 la
+lecture interpole entre les échantillons ; en SP-1200 elle n'interpole pas (« drop-sample »),
+ce qui donne le grain et le repliement typiques d'un son accordé vers le grave ou l'aigu.
+
 ## Ce qui n'est pas reproduit
 
-- Le changement de hauteur des sons (pas encore de réglage d'accord par pad dans l'application).
 - Les 8 sorties séparées et leurs filtres différents selon la voie : un seul filtre de sortie est
   appliqué à tous les pads du SP-1200.
 - Le filtre dynamique SSM2044 du SP-1200 (dont la coupure suit le temps) : remplacé par un filtre fixe.

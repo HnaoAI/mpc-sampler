@@ -1514,6 +1514,32 @@ impl App {
                     }),
                 );
                 ui.end_row();
+                ui.label("Accord");
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::Slider::new(&mut p.tune, -24.0..=24.0)
+                            .step_by(0.1)
+                            .custom_formatter(|v, _| {
+                                if v.abs() < 0.05 {
+                                    "0 demi-ton".into()
+                                } else {
+                                    format!("{v:+.1} demi-tons")
+                                }
+                            }),
+                    )
+                    .on_hover_text(
+                        "Relit le son plus vite (plus aigu, plus court) ou plus lentement. \
+                         En SP-1200, sans interpolation : grain et repliement d'origine.",
+                    );
+                    if ui
+                        .small_button("0")
+                        .on_hover_text("Hauteur d'origine")
+                        .clicked()
+                    {
+                        p.tune = 0.0;
+                    }
+                });
+                ui.end_row();
                 ui.label("Filtre");
                 ui.horizontal(|ui| {
                     for f in FilterType::ALL {
