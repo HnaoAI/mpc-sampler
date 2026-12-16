@@ -17,9 +17,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Séparation STEM (feature `stems`, pas encore dans l'app) : vérifie qu'elle compile pour
-  # Apple Silicon avec Core ML et passe ses tests. N'empêche pas la publication.
-  stems:
+  # Séparation STEM (feature `stems`, pas encore dans l'app). N'empêche pas la publication.
+  # ONNX Runtime n'existe pas tout fait pour Mac Intel : le test de bout en bout (modèle
+  # simulé) tourne sur Linux, et le Mac Intel vérifie la compilation pour Apple Silicon.
+  stems-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: stems
+      - name: Tests de la séparation (modèle simulé)
+        run: cargo test --release --no-default-features --features stems-mock --lib --test stems_mock
+
+  stems-mac:
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
@@ -30,8 +43,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: stems
-      - name: Tests de la séparation (modèle simulé)
-        run: cargo test --release --no-default-features --features stems-mock --lib --test stems_mock
       - name: Compilation Apple Silicon avec Core ML
         env:
           MACOSX_DEPLOYMENT_TARGET: "11.0"
