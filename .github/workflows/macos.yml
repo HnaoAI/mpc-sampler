@@ -18,7 +18,10 @@ concurrency:
 
 jobs:
   dmg:
-    runs-on: macos-latest
+    # Mac Intel : les Mac arm64 de GitHub manquent souvent de capacité (tâches annulées
+    # après 15 min d'attente). L'app est compilée en croisé pour Apple Silicon (aarch64).
+    runs-on: macos-15-intel
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
