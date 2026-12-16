@@ -132,6 +132,59 @@ fn set_aside_previous_session() -> Option<PathBuf> {
     previous.exists().then_some(previous)
 }
 
+/// Partie visible de la forme d'onde, en échantillons. `span == 0` : le son entier.
+#[derive(Default, Clone, Copy)]
+struct WaveView {
+    pad: usize,
+    len: usize,
+    start: f64,
+    span: f64,
+}
+
+impl WaveView {
+    /// Au moins quelques dizaines d'échantillons visibles au zoom maximum.
+    const MIN_SPAN: f64 = 48.0;
+
+    fn for_sound(&mut self, pad: usize, len: usize) {
+        if self.pad != pad || self.len != len || self.span <= 0.0 {
+            *self = WaveView {
+                pad,
+                len,
+                start: 0.0,
+                span: len as f64,
+            };
+        }
+    }
+
+    fn zoom(&self) -> f64 {
+        self.len as f64 / self.span.max(1.0)
+    }
+
+    fn clamp(&mut self) {
+        let len = self.len as f64;
+        self.span = self.span.clamp(Self::MIN_SPAN.min(len), len.max(1.0));
+        self.start = self.start.clamp(0.0, (len - self.span).max(0.0));
+    }
+
+    /// Zoome d'un facteur `f` (> 1 : rapproche) en gardant fixe l'échantillon à la fraction `at`.
+    fn zoom_by(&mut self, f: f64, at: f64) {
+        let anchor = self.start + at * self.span;
+        self.span /= f;
+        self.clamp();
+        self.start = anchor - at * self.span;
+        self.clamp();
+    }
+
+    /// Montre la zone a..b avec un peu de marge.
+    fn show(&mut self, a: usize, b: usize) {
+        let w = (b.saturating_sub(a)) as f64;
+        self.span = w * 1.1;
+        self.clamp();
+        self.start = a as f64 - (self.span - w) / 2.0;
+        self.clamp();
+    }
+}
+
 /// Intervalle de la sauvegarde automatique.
 const AUTOSAVE_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -264,6 +317,8 @@ pub struct App {
     last_autosave: Instant,
     /// Une session précédente peut être reprise (fenêtre au démarrage).
     recovery: Option<PathBuf>,
+    /// Zoom de la forme d'onde : partie visible du son (pad, longueur, début, largeur).
+    wave_view: WaveView,
 }
 
 /// Cherche un dossier d'exemples : à côté du dossier courant (développement) ou dans
@@ -380,6 +435,7 @@ impl App {
             autosaved_changes: 0,
             last_autosave: Instant::now(),
             recovery: set_aside_previous_session(),
+            wave_view: WaveView::default(),
         };
         // Au démarrage de l'app Mac, on regarde s'il existe une nouvelle version.
         if update::current_bundle().is_some()
@@ -1616,7 +1672,7 @@ impl App {
             let p = &self.pads[pad];
             if p.full.is_some() {
                 ui.label(format!(
-                    "Début {:.3} s · Fin {:.3} s · Durée {:.3} s",
+                    "Début {:.4} s · Fin {:.4} s · Durée {:.4} s",
                     p.start as f32 / sr,
                     p.end as f32 / sr,
                     (p.end - p.start) as f32 / sr
@@ -1661,14 +1717,66 @@ impl App {
 
     fn waveform_ui(&mut self, ui: &mut egui::Ui) {
         let pad = self.selected;
-        let height = (ui.available_height() - 40.0).clamp(80.0, 260.0);
+        let full = self.pads[pad].full.clone();
+        if let Some(full) = &full {
+            let len = full.data.len().max(1);
+            self.wave_view.for_sound(pad, len);
+            let (start, end) = (self.pads[pad].start, self.pads[pad].end);
+            let v = &mut self.wave_view;
+            ui.horizontal(|ui| {
+                ui.label("Zoom");
+                if ui.button("➖").on_hover_text("Dézoomer").clicked() {
+                    v.zoom_by(0.5, 0.5);
+                }
+                if ui.button("➕").on_hover_text("Zoomer").clicked() {
+                    v.zoom_by(2.0, 0.5);
+                }
+                if ui
+                    .button("Zone")
+                    .on_hover_text("Zoome sur la zone entre DÉBUT et FIN")
+                    .clicked()
+                {
+                    v.show(start, end);
+                }
+                if ui.button("Début").on_hover_text("Zoome sur le marqueur DÉBUT").clicked() {
+                    v.span = v.span.min(self.sample_rate as f64 * 0.05);
+                    v.clamp();
+                    v.start = start as f64 - v.span / 2.0;
+                    v.clamp();
+                }
+                if ui.button("Fin").on_hover_text("Zoome sur le marqueur FIN").clicked() {
+                    v.span = v.span.min(self.sample_rate as f64 * 0.05);
+                    v.clamp();
+                    v.start = end as f64 - v.span / 2.0;
+                    v.clamp();
+                }
+                if ui.button("Tout").on_hover_text("Affiche le son entier").clicked() {
+                    v.span = len as f64;
+                    v.clamp();
+                }
+                ui.label(
+                    egui::RichText::new(format!(
+                        "×{:.0} · {:.3} s visibles",
+                        v.zoom(),
+                        v.span / self.sample_rate as f64
+                    ))
+                    .weak(),
+                );
+                ui.label(
+                    egui::RichText::new("Pincer le trackpad ou Cmd + molette : zoom · glisser à deux doigts ← → : défiler")
+                        .weak()
+                        .small(),
+                );
+            });
+        }
+        let height = (ui.available_height() - 52.0).clamp(80.0, 260.0);
         let (rect, resp) = ui.allocate_exact_size(
             Vec2::new(ui.available_width(), height),
             Sense::click_and_drag(),
         );
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, CornerRadius::same(4), Color32::from_gray(22));
-        let Some(full) = self.pads[pad].full.clone() else {
+        let Some(full) = full else {
             painter.text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
@@ -1678,33 +1786,90 @@ impl App {
             );
             return;
         };
-        let len = full.data.len().max(1);
-        let x_of = |i: usize| rect.left() + rect.width() * i as f32 / len as f32;
-        let i_of =
-            |x: f32| (((x - rect.left()) / rect.width()).clamp(0.0, 1.0) * len as f32) as usize;
+        let data = &full.data;
+        let len = data.len().max(1);
+        // Pincer / Cmd + molette : zoom autour du pointeur ; défilement horizontal : déplace la vue.
+        if resp.hovered() {
+            let (zoom, scroll, pointer) = ui.input(|i| {
+                (
+                    i.zoom_delta(),
+                    i.smooth_scroll_delta.x,
+                    i.pointer.hover_pos(),
+                )
+            });
+            let at = pointer
+                .map(|p| ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0) as f64)
+                .unwrap_or(0.5);
+            if (zoom - 1.0).abs() > 1e-4 {
+                self.wave_view.zoom_by(zoom as f64, at);
+            }
+            if scroll != 0.0 {
+                let v = &mut self.wave_view;
+                v.start -= scroll as f64 / rect.width() as f64 * v.span;
+                v.clamp();
+            }
+        }
+        let view = self.wave_view;
+        let w = rect.width().max(1.0) as f64;
+        let x_of = |i: f64| rect.left() + ((i - view.start) / view.span * w) as f32;
+        let i_of = |x: f32| {
+            let f = ((x - rect.left()) / rect.width()).clamp(0.0, 1.0) as f64;
+            ((view.start + f * view.span).round() as usize).min(len)
+        };
         let (start, end) = (self.pads[pad].start, self.pads[pad].end);
         // Forme d'onde
         let peaks = &self.pads[pad].peaks;
+        let per = len.div_ceil(PEAK_COLUMNS).max(1) as f64;
         let mid = rect.center().y;
         let amp = rect.height() * 0.46;
         let cols = rect.width().max(1.0) as usize;
-        for c in 0..cols {
-            let a = c * peaks.len() / cols;
-            let b = ((c + 1) * peaks.len() / cols).max(a + 1).min(peaks.len());
-            let (lo, hi) = peaks[a..b]
-                .iter()
-                .fold((0.0f32, 0.0f32), |(l, h), &(pl, ph)| (l.min(pl), h.max(ph)));
-            let x = rect.left() + c as f32 + 0.5;
-            let i = c * len / cols;
-            let col = if i >= start && i < end {
+        let per_col = view.span / cols as f64;
+        let colour = |i: usize| {
+            if i >= start && i < end {
                 Color32::from_rgb(255, 150, 40)
             } else {
                 Color32::from_gray(90)
-            };
-            painter.line_segment(
-                [egui::pos2(x, mid - hi * amp), egui::pos2(x, mid - lo * amp)],
-                Stroke::new(1.0, col),
-            );
+            }
+        };
+        if per_col >= 1.0 {
+            for c in 0..cols {
+                let a = (view.start + c as f64 * per_col) as usize;
+                let b = ((view.start + (c + 1) as f64 * per_col) as usize)
+                    .max(a + 1)
+                    .min(len);
+                if a >= b {
+                    continue;
+                }
+                let fold = |(l, h): (f32, f32), (pl, ph): (f32, f32)| (l.min(pl), h.max(ph));
+                // Vue large : résumé pré-calculé ; vue rapprochée : vrais échantillons.
+                let (lo, hi) = if per_col >= 2.0 * per && !peaks.is_empty() {
+                    let pa = ((a as f64 / per) as usize).min(peaks.len() - 1);
+                    let pb = ((b as f64 / per) as usize).clamp(pa + 1, peaks.len());
+                    peaks[pa..pb].iter().copied().fold((0.0, 0.0), fold)
+                } else {
+                    data[a..b].iter().map(|&x| (x, x)).fold((0.0, 0.0), fold)
+                };
+                let x = rect.left() + c as f32 + 0.5;
+                painter.line_segment(
+                    [egui::pos2(x, mid - hi * amp), egui::pos2(x, mid - lo * amp)],
+                    Stroke::new(1.0, colour(a)),
+                );
+            }
+        } else {
+            // Très près : on relie les échantillons un à un (avec un point si la place le permet).
+            let a = view.start.floor() as usize;
+            let b = ((view.start + view.span).ceil() as usize + 1).min(len);
+            let pts: Vec<(usize, egui::Pos2)> = (a..b)
+                .map(|i| (i, egui::pos2(x_of(i as f64), mid - data[i] * amp)))
+                .collect();
+            for pair in pts.windows(2) {
+                painter.line_segment([pair[0].1, pair[1].1], Stroke::new(1.5, colour(pair[0].0)));
+            }
+            if per_col < 0.25 {
+                for (i, p) in &pts {
+                    painter.circle_filled(*p, 2.5, colour(*i));
+                }
+            }
         }
         painter.hline(
             rect.x_range(),
@@ -1712,44 +1877,51 @@ impl App {
             Stroke::new(1.0, Color32::from_gray(45)),
         );
         // Zones hors lecture assombries, marqueurs
-        let (xs, xe) = (x_of(start), x_of(end));
+        let (xs, xe) = (x_of(start as f64), x_of(end as f64));
+        let clip = |x: f32| x.clamp(rect.left(), rect.right());
         painter.rect_filled(
-            egui::Rect::from_x_y_ranges(rect.left()..=xs, rect.y_range()),
+            egui::Rect::from_x_y_ranges(rect.left()..=clip(xs), rect.y_range()),
             0.0,
             Color32::from_black_alpha(110),
         );
         painter.rect_filled(
-            egui::Rect::from_x_y_ranges(xe..=rect.right(), rect.y_range()),
+            egui::Rect::from_x_y_ranges(clip(xe)..=rect.right(), rect.y_range()),
             0.0,
             Color32::from_black_alpha(110),
         );
         let green = Color32::from_rgb(80, 220, 120);
         let red = Color32::from_rgb(240, 80, 70);
-        painter.vline(xs, rect.y_range(), Stroke::new(2.0, green));
-        painter.vline(xe, rect.y_range(), Stroke::new(2.0, red));
-        painter.text(
-            egui::pos2(xs + 4.0, rect.top() + 4.0),
-            egui::Align2::LEFT_TOP,
-            "DÉBUT",
-            egui::FontId::proportional(11.0),
-            green,
-        );
-        painter.text(
-            egui::pos2(xe - 4.0, rect.top() + 4.0),
-            egui::Align2::RIGHT_TOP,
-            if self.pads[pad].looping {
-                "FIN ⟲"
-            } else {
-                "FIN"
-            },
-            egui::FontId::proportional(11.0),
-            red,
-        );
+        if rect.x_range().contains(xs) {
+            painter.vline(xs, rect.y_range(), Stroke::new(2.0, green));
+            painter.text(
+                egui::pos2(xs + 4.0, rect.top() + 4.0),
+                egui::Align2::LEFT_TOP,
+                "DÉBUT",
+                egui::FontId::proportional(11.0),
+                green,
+            );
+        }
+        if rect.x_range().contains(xe) {
+            painter.vline(xe, rect.y_range(), Stroke::new(2.0, red));
+            painter.text(
+                egui::pos2(xe - 4.0, rect.top() + 4.0),
+                egui::Align2::RIGHT_TOP,
+                if self.pads[pad].looping {
+                    "FIN ⟲"
+                } else {
+                    "FIN"
+                },
+                egui::FontId::proportional(11.0),
+                red,
+            );
+        }
         // Tête de lecture : un trait blanc suit le son pendant qu'il joue.
         let play = self.pad_pos[pad].load(Ordering::Relaxed);
         if play > 0 {
-            let x = x_of((play - 1) as usize);
-            painter.vline(x, rect.y_range(), Stroke::new(2.0, Color32::WHITE));
+            let x = x_of((play - 1) as f64);
+            if rect.x_range().contains(x) {
+                painter.vline(x, rect.y_range(), Stroke::new(2.0, Color32::WHITE));
+            }
             ui.ctx().request_repaint();
         } else if self.flash[pad].is_some_and(|t| t.elapsed().as_millis() < 300) {
             // Le son vient d'être déclenché : on redessine jusqu'à ce que la tête apparaisse.
@@ -1772,6 +1944,30 @@ impl App {
         resp.on_hover_text(
             "Glissez pour déplacer le marqueur DÉBUT (vert) ou FIN (rouge) le plus proche",
         );
+        // Barre de défilement quand on a zoomé : la partie claire est la partie visible.
+        if view.span < len as f64 {
+            let (bar, bresp) =
+                ui.allocate_exact_size(Vec2::new(rect.width(), 10.0), Sense::click_and_drag());
+            let p = ui.painter_at(bar);
+            p.rect_filled(bar, CornerRadius::same(3), Color32::from_gray(40));
+            let fx = |i: f64| bar.left() + (i / len as f64) as f32 * bar.width();
+            let thumb = egui::Rect::from_x_y_ranges(
+                fx(view.start)..=fx(view.start + view.span).max(fx(view.start) + 6.0),
+                bar.y_range(),
+            );
+            p.rect_filled(thumb, CornerRadius::same(3), Color32::from_gray(150));
+            for (i, c) in [(start, green), (end, red)] {
+                p.vline(fx(i as f64), bar.y_range(), Stroke::new(1.0, c));
+            }
+            if let Some(pos) = bresp.interact_pointer_pos() {
+                if bresp.dragged() || bresp.clicked() {
+                    let f = ((pos.x - bar.left()) / bar.width()) as f64;
+                    let v = &mut self.wave_view;
+                    v.start = f * len as f64 - v.span / 2.0;
+                    v.clamp();
+                }
+            }
+        }
     }
 
     fn mix_tab(&mut self, ui: &mut egui::Ui) {
@@ -2816,7 +3012,7 @@ impl eframe::App for App {
         self.update_window(&ctx);
         egui::Panel::bottom("editor")
             .resizable(true)
-            .default_size(330.0)
+            .default_size(370.0)
             .min_size(200.0)
             .show(ui, |ui| {
                 ui.add_space(4.0);
@@ -2896,6 +3092,28 @@ fn safe_name(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wave_zoom_keeps_the_point_under_the_pointer_and_stays_inside_the_sound() {
+        let mut v = WaveView::default();
+        v.for_sound(0, 10_000);
+        assert_eq!((v.start, v.span), (0.0, 10_000.0));
+        // Zoom ×4 autour du quart du son : l'échantillon 2500 reste au même endroit.
+        v.zoom_by(4.0, 0.25);
+        assert_eq!(v.span, 2_500.0);
+        assert!((v.start + 0.25 * v.span - 2_500.0).abs() < 1e-6);
+        // On ne descend pas sous le zoom maximum et on ne sort jamais du son.
+        v.zoom_by(1e9, 1.0);
+        assert_eq!(v.span, WaveView::MIN_SPAN);
+        assert!(v.start + v.span <= 10_000.0);
+        v.zoom_by(1e-9, 0.0);
+        assert_eq!((v.start, v.span), (0.0, 10_000.0));
+        // « Zone » montre DÉBUT..FIN avec une marge, et un autre son remet la vue à zéro.
+        v.show(4_000, 5_000);
+        assert!(v.start < 4_000.0 && v.start + v.span > 5_000.0 && v.span < 1_200.0);
+        v.for_sound(1, 10_000);
+        assert_eq!((v.start, v.span), (0.0, 10_000.0));
+    }
 
     #[test]
     fn project_file_round_trips() {
