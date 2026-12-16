@@ -49,7 +49,8 @@ La fenêtre s'ouvre avec le kit de batterie acoustique et une boucle d'exemple.
 - **🔁 Note Repeat** : tant qu'un pad est tenu (touche, clic maintenu ou contrôleur MIDI), il se répète
   au rythme choisi (1/8 à 1/32, triolets compris), calé sur le tempo et le swing. Avec ● Rec, les coups s'inscrivent.
 - **Mode Song** : enchaîne les séquences dans l'ordre de l'onglet 🎼 Song (chaque étape = une séquence × N fois).
-- **Couleur MPC** : active ou coupe le son 12 bits / 40 kHz pour comparer.
+- **Machine** : Akai MPC60, E-mu SP-1200 ou Akai MPC3000. Change le son, la polyphonie et l'horloge (résolution, valeurs de swing). Voir [docs/machines.md](docs/machines.md).
+- **Couleur** : active ou coupe le son de la machine choisie pour comparer.
 - Bouton numéroté : écouter le pad. Bouton avec le nom : charger un autre WAV sur ce pad.
 - **Pads au clavier** (positions 4 × 4 comme sur la machine) : `W X C V` = pads 1–4, `Q S D F` = 5–8, `A Z E R` = 9–12, `1 2 3 4` = 13–16 (clavier AZERTY).
 - **Contrôleur MIDI** : branché avant le lancement, ses notes 36 à 51 jouent les pads 1 à 16.
@@ -103,6 +104,10 @@ cargo run --release -- play --kit ./mes-samples --pattern examples/boom-bap.txt 
 cargo run --release -- render avec.wav --pattern examples/boom-bap.txt
 cargo run --release -- render sans.wav --pattern examples/boom-bap.txt --clean
 
+# Comparer les machines
+cargo run --release -- render sp1200.wav --pattern examples/boom-bap.txt --machine sp1200
+cargo run --release -- render mpc3000.wav --pattern examples/boom-bap.txt --machine mpc3000
+
 # Appliquer la couleur à un seul fichier
 cargo run --release -- process mon-sample.wav mon-sample-mpc.wav --drive 0.3 --mu 24
 ```
@@ -119,6 +124,7 @@ Les fichiers vont sur les pads 1 à 16 dans cet ordre.
 | `--mu` | 24 | Courbe non linéaire ; 0 = linéaire. La vraie courbe n'est pas publiée : à régler à l'oreille |
 | `--drive` | 0.15 | Saturation de l'étage d'entrée |
 | `--cutoff` | 18000 | Coupure des filtres d'entrée et de sortie (Hz) |
+| `--machine` | – | `mpc60`, `sp1200` ou `mpc3000` : préréglage complet (son, polyphonie, horloge), remplace les options ci-dessus |
 | `--clean` | – | Désactive tout le traitement |
 
 ### Format de grille

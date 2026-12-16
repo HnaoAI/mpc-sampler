@@ -8,6 +8,8 @@
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::machine::{ClockModel, Machine};
+
 /// Pulsations par noire de l'horloge.
 pub const PPQN: u32 = 96;
 /// Une double-croche.
@@ -256,11 +258,18 @@ impl Sequence {
 
     /// Les déclenchements de la boucle, triés par tick, swing appliqué.
     pub fn events(&self, swing_percent: f32) -> Vec<Event> {
+        self.events_on_clock(swing_percent, &Machine::Mpc60.clock())
+    }
+
+    /// Comme [`Sequence::events`], sur l'horloge d'une machine : les notes sont d'abord ramenées
+    /// sur sa résolution (24 PPQN pour le SP-1200), puis le swing est appliqué.
+    pub fn events_on_clock(&self, swing_percent: f32, clock: &ClockModel) -> Vec<Event> {
+        let len = self.length_ticks().max(1);
         let mut ev: Vec<Event> = self
             .notes
             .iter()
             .map(|n| Event {
-                tick: swung_tick(n.tick, swing_percent),
+                tick: swung_tick(clock.snap_tick(n.tick) % len, swing_percent),
                 pad: n.pad,
                 velocity: n.velocity,
             })
