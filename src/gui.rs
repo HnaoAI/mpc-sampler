@@ -36,6 +36,7 @@ use crate::sequencer::{
 };
 use crate::skin::{self, Skin, TransportKey};
 use crate::synth;
+use crate::update::{self, UpdateState, Updater};
 use serde::{Deserialize, Serialize};
 
 /// Touches physiques des pads 1 à 16 (rangée du bas d'abord), nommées d'après un clavier QWERTY.
@@ -169,6 +170,8 @@ pub struct App {
     midi_out: MidiOut,
     midi_out_names: Vec<String>,
     project_path: Option<PathBuf>,
+    updater: Updater,
+    update_dismissed: bool,
 }
 
 /// Cherche un dossier d'exemples : à côté du dossier courant (développement) ou dans
@@ -189,7 +192,7 @@ pub fn run(kit: Option<PathBuf>) -> Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1220.0, 900.0])
-            .with_title("MPC Sampler"),
+            .with_title(format!("MPC Sampler {}", update::VERSION)),
         ..Default::default()
     };
     eframe::run_native(
@@ -217,6 +220,7 @@ impl App {
         let repeat_flag = Arc::new(AtomicBool::new(false));
         let skin = Skin::load();
         skin.apply(&ctx);
+        let ui_ctx = ctx.clone();
         let midi = midi::connect_all(midi_ctrls, midi_tx, repeat_flag.clone(), move || {
             ctx.request_repaint()
         });
@@ -269,7 +273,13 @@ impl App {
             midi_out,
             midi_out_names: midi::output_names(),
             project_path: None,
+            updater: Updater::default(),
+            update_dismissed: false,
         };
+        // Au démarrage de l'app Mac, on regarde s'il existe une nouvelle version.
+        if update::current_bundle().is_some() || std::env::var_os("MPC_SAMPLER_CHECK_UPDATE").is_some() {
+            app.updater.check(&ui_ctx);
+        }
         match kit.or_else(|| find_resource("kit-acoustique")) {
             Some(dir) => app.load_kit(&dir),
             None => {
@@ -2084,6 +2094,127 @@ impl App {
     }
 }
 
+impl App {
+    /// Numéro de version (en bas à droite) et bouton de recherche de mise à jour.
+    fn version_ui(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let state = self.updater.state();
+        match &state {
+            UpdateState::Checking => {
+                ui.spinner();
+            }
+            UpdateState::UpToDate => {
+                ui.weak("à jour");
+            }
+            UpdateState::Available(r) => {
+                if ui.button(format!("⬆ Version {} disponible", r.version)).clicked() {
+                    self.update_dismissed = false;
+                }
+            }
+            _ => {
+                if ui
+                    .small_button("⟳")
+                    .on_hover_text("Rechercher une mise à jour")
+                    .clicked()
+                {
+                    self.update_dismissed = false;
+                    self.updater.check(&ctx);
+                }
+            }
+        }
+        ui.strong(format!("Version {}", update::VERSION));
+    }
+
+    /// Fenêtre « Nouvelle version disponible ».
+    fn update_window(&mut self, ctx: &egui::Context) {
+        let state = self.updater.state();
+        if self.update_dismissed
+            || matches!(state, UpdateState::Idle | UpdateState::Checking | UpdateState::UpToDate)
+        {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new("Mise à jour")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.set_max_width(420.0);
+                match state {
+                    UpdateState::Available(r) => {
+                        ui.heading(format!("Nouvelle version {}", r.version));
+                        ui.label(format!("Tu as la version {}.", update::VERSION));
+                        if !r.notes.trim().is_empty() {
+                            ui.add_space(4.0);
+                            egui::ScrollArea::vertical().max_height(160.0).show(ui, |ui| {
+                                ui.label(r.notes.trim());
+                            });
+                        }
+                        ui.add_space(6.0);
+                        match update::can_install() {
+                            Ok(_) if r.zip_url.is_some() => {
+                                ui.horizontal(|ui| {
+                                    if ui.button("⬆ Mettre à jour et relancer").clicked() {
+                                        self.updater.install(r.clone(), ctx);
+                                    }
+                                    if ui.button("Plus tard").clicked() {
+                                        self.update_dismissed = true;
+                                    }
+                                });
+                            }
+                            other => {
+                                if let Err(why) = other {
+                                    ui.label(format!("Installation automatique impossible : {why}."));
+                                }
+                                ui.horizontal(|ui| {
+                                    ui.hyperlink_to("Télécharger depuis GitHub", &r.page);
+                                    if ui.button("Plus tard").clicked() {
+                                        self.update_dismissed = true;
+                                    }
+                                });
+                            }
+                        }
+                    }
+                    UpdateState::Downloading(r) => {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(format!("Téléchargement de la version {}…", r.version));
+                        });
+                    }
+                    UpdateState::Installed(v) => {
+                        ui.label(format!("La version {v} est installée."));
+                        ui.label("Pense à enregistrer ton projet avant de relancer.");
+                        ui.horizontal(|ui| {
+                            if ui.button("Relancer maintenant").clicked() {
+                                match update::relaunch() {
+                                    Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                                    Err(e) => self.status = format!("Erreur : {e:#}"),
+                                }
+                            }
+                            if ui.button("Plus tard").clicked() {
+                                self.update_dismissed = true;
+                            }
+                        });
+                    }
+                    UpdateState::Failed(e) => {
+                        ui.label(format!("La mise à jour a échoué : {e}"));
+                        if ui.button("Fermer").clicked() {
+                            self.updater.dismiss();
+                        }
+                    }
+                    _ => {}
+                }
+            });
+        if !open {
+            self.update_dismissed = true;
+            if matches!(self.updater.state(), UpdateState::Failed(_)) {
+                self.updater.dismiss();
+            }
+        }
+    }
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -2175,8 +2306,14 @@ impl eframe::App for App {
             ctx.request_repaint_after(std::time::Duration::from_millis(30));
         }
         egui::Panel::bottom("status").show(ui, |ui| {
-            ui.label(format!("{}   ·   Clic : coup   ·   Clic droit : accent   ·   Molette : vélocité   ·   Espace : lecture   ·   Pads : WXCV / QSDF / AZER / 1234", self.status));
+            ui.horizontal(|ui| {
+                ui.label(format!("{}   ·   Clic : coup   ·   Clic droit : accent   ·   Molette : vélocité   ·   Espace : lecture   ·   Pads : WXCV / QSDF / AZER / 1234", self.status));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.version_ui(ui);
+                });
+            });
         });
+        self.update_window(&ctx);
         egui::Panel::bottom("editor")
             .resizable(true)
             .default_size(330.0)
