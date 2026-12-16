@@ -333,6 +333,10 @@ pub struct App {
     /// Fenêtre « Aide » ouverte, et chapitre affiché.
     help_open: bool,
     help_chapter: usize,
+    /// Texte tapé dans « Rechercher dans l'aide ».
+    help_query: String,
+    /// Avec une recherche : afficher la liste des résultats (sinon le chapitre choisi).
+    help_show_results: bool,
     /// Tempo détecté de la zone affichée : (pad, son, début, fin) → résultat, et facteur ×2 / ÷2
     /// choisi par l'utilisateur. Recalculé seulement quand la zone change.
     tempo: Option<(TempoKey, Option<TempoEstimate>, f32)>,
@@ -498,6 +502,8 @@ impl App {
             wave_view: WaveView::default(),
             help_open: false,
             help_chapter: 0,
+            help_query: String::new(),
+            help_show_results: false,
         };
         // Au démarrage de l'app Mac, on regarde s'il existe une nouvelle version.
         if update::current_bundle().is_some()
@@ -3255,30 +3261,92 @@ impl App {
         ui.strong(format!("Version {}", update::VERSION));
     }
 
-    /// Fenêtre « Aide » : les chapitres à gauche, le texte à droite.
+    /// Fenêtre « Aide » : la recherche et les chapitres à gauche, le texte à droite.
     fn help_window(&mut self, ctx: &egui::Context) {
         if !self.help_open {
             return;
         }
         let mut open = true;
         let chapter = &mut self.help_chapter;
+        let query = &mut self.help_query;
+        let show_results = &mut self.help_show_results;
         egui::Window::new("❓ Aide")
             .open(&mut open)
             .collapsible(false)
             .default_size([820.0, 560.0])
             .min_size([600.0, 360.0])
             .show(ctx, |ui| {
+                let terms = help::query_terms(query);
+                let hits = help::search(query);
+                let searching = !terms.is_empty();
                 ui.horizontal_top(|ui| {
                     ui.allocate_ui_with_layout(
                         egui::vec2(250.0, ui.available_height()),
                         egui::Layout::top_down_justified(egui::Align::Min),
                         |ui| {
+                            ui.horizontal(|ui| {
+                                let w = ui.available_width()
+                                    - if query.is_empty() { 0.0 } else { 28.0 };
+                                let field = ui.add(
+                                    egui::TextEdit::singleline(query)
+                                        .id_salt("help-search")
+                                        .hint_text("🔍 Rechercher dans l'aide")
+                                        .desired_width(w),
+                                );
+                                if field.changed() {
+                                    *show_results = true;
+                                }
+                                if ui.input_mut(|i| {
+                                    i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)
+                                }) {
+                                    field.request_focus();
+                                }
+                                if !query.is_empty()
+                                    && ui
+                                        .small_button("✕")
+                                        .on_hover_text("Effacer la recherche")
+                                        .clicked()
+                                {
+                                    query.clear();
+                                    *show_results = false;
+                                }
+                            });
+                            ui.add_space(4.0);
+                            if searching {
+                                ui.weak(match hits.len() {
+                                    0 => "Aucun chapitre trouvé".to_string(),
+                                    1 => "1 chapitre trouvé".to_string(),
+                                    n => format!("{n} chapitres trouvés"),
+                                });
+                            }
                             egui::ScrollArea::vertical()
                                 .id_salt("help-toc")
                                 .show(ui, |ui| {
-                                    for (i, c) in help::CHAPTERS.iter().enumerate() {
-                                        if ui.selectable_label(*chapter == i, c.title).clicked() {
-                                            *chapter = i;
+                                    if searching {
+                                        for h in &hits {
+                                            let c = &help::CHAPTERS[h.chapter];
+                                            let label = format!(
+                                                "{}   ({})",
+                                                c.title,
+                                                h.passages.len().max(1)
+                                            );
+                                            if ui
+                                                .selectable_label(
+                                                    !*show_results && *chapter == h.chapter,
+                                                    label,
+                                                )
+                                                .clicked()
+                                            {
+                                                *chapter = h.chapter;
+                                                *show_results = false;
+                                            }
+                                        }
+                                    } else {
+                                        for (i, c) in help::CHAPTERS.iter().enumerate() {
+                                            if ui.selectable_label(*chapter == i, c.title).clicked()
+                                            {
+                                                *chapter = i;
+                                            }
                                         }
                                     }
                                 });
@@ -3286,14 +3354,23 @@ impl App {
                     );
                     ui.separator();
                     ui.vertical(|ui| {
+                        if searching && *show_results {
+                            help_results_ui(ui, query, &terms, &hits, chapter, show_results);
+                            return;
+                        }
                         let c = &help::CHAPTERS[(*chapter).min(help::CHAPTERS.len() - 1)];
-                        ui.heading(c.title);
+                        ui.horizontal(|ui| {
+                            if searching && ui.button("← Résultats").clicked() {
+                                *show_results = true;
+                            }
+                            ui.heading(c.title);
+                        });
                         ui.add_space(4.0);
                         egui::ScrollArea::vertical()
                             .id_salt(("help-body", *chapter))
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
-                                help::show_body(ui, c.body);
+                                help::show_body(ui, c.body, &terms);
                                 ui.add_space(8.0);
                                 ui.horizontal(|ui| {
                                     if *chapter > 0 && ui.button("← Précédent").clicked() {
@@ -3605,6 +3682,106 @@ fn safe_name(name: &str) -> String {
     } else {
         s
     }
+}
+
+/// Liste des résultats d'une recherche dans l'aide : pour chaque chapitre,
+/// les paragraphes qui contiennent les mots cherchés, surlignés.
+fn help_results_ui(
+    ui: &mut egui::Ui,
+    query: &str,
+    terms: &[String],
+    hits: &[help::SearchHit],
+    chapter: &mut usize,
+    show_results: &mut bool,
+) {
+    const MAX_PASSAGES: usize = 4;
+    let n: usize = hits.iter().map(|h| h.passages.len().max(1)).sum();
+    ui.heading(if hits.is_empty() {
+        format!("Aucun résultat pour « {} »", query.trim())
+    } else {
+        format!(
+            "{n} résultat{} pour « {} »",
+            if n > 1 { "s" } else { "" },
+            query.trim()
+        )
+    });
+    ui.add_space(4.0);
+    egui::ScrollArea::vertical()
+        .id_salt("help-results")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            if hits.is_empty() {
+                ui.label("Essaie un autre mot, ou un mot plus court (« tempo », « boucle », « export »…).");
+                ui.label("Les accents et les majuscules ne comptent pas.");
+                return;
+            }
+            for h in hits {
+                let c = &help::CHAPTERS[h.chapter];
+                let title = help::highlighted(
+                    ui,
+                    c.title,
+                    terms,
+                    egui::TextFormat::simple(
+                        egui::FontId::proportional(15.0),
+                        ui.visuals().hyperlink_color,
+                    ),
+                );
+                if ui
+                    .add(egui::Label::new(title).sense(egui::Sense::click()))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text("Ouvrir le chapitre")
+                    .clicked()
+                {
+                    *chapter = h.chapter;
+                    *show_results = false;
+                }
+                let mut last_section = "";
+                for p in h.passages.iter().take(MAX_PASSAGES) {
+                    if !p.section.is_empty() && p.section != last_section && !p.line.starts_with("# ") {
+                        ui.horizontal(|ui| {
+                            ui.add_space(12.0);
+                            ui.weak(format!("› {}", p.section));
+                        });
+                    }
+                    last_section = p.section;
+                    let is_heading = p.line.starts_with("# ");
+                    let text = if is_heading {
+                        format!("› {}", help::plain_line(p.line))
+                    } else {
+                        help::plain_line(p.line)
+                    };
+                    let mut fmt = help::body_format(ui);
+                    if is_heading {
+                        fmt.color = ui.visuals().weak_text_color();
+                    }
+                    ui.horizontal_top(|ui| {
+                        ui.add_space(12.0);
+                        let job = help::highlighted(ui, &text, terms, fmt);
+                        if ui
+                            .add(egui::Label::new(job).wrap().sense(egui::Sense::click()))
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            *chapter = h.chapter;
+                            *show_results = false;
+                        }
+                    });
+                }
+                if h.passages.len() > MAX_PASSAGES {
+                    ui.horizontal(|ui| {
+                        ui.add_space(12.0);
+                        if ui
+                            .link(format!("+ {} autres passages dans ce chapitre", h.passages.len() - MAX_PASSAGES))
+                            .clicked()
+                        {
+                            *chapter = h.chapter;
+                            *show_results = false;
+                        }
+                    });
+                }
+                ui.add_space(10.0);
+            }
+        });
 }
 
 #[cfg(test)]
