@@ -16,6 +16,8 @@ pub enum Skin {
     #[default]
     Anthracite,
     Noir,
+    /// Clair, façon boîtier beige des machines de la fin des années 80.
+    Clair,
 }
 
 /// Couleurs d'un skin.
@@ -41,12 +43,17 @@ pub struct Palette {
 }
 
 impl Skin {
-    pub const ALL: [Skin; 2] = [Skin::Anthracite, Skin::Noir];
+    pub const ALL: [Skin; 3] = [Skin::Anthracite, Skin::Noir, Skin::Clair];
+
+    pub fn is_light(self) -> bool {
+        self == Skin::Clair
+    }
 
     pub fn label(self) -> &'static str {
         match self {
             Skin::Anthracite => "Gris anthracite",
             Skin::Noir => "Noir",
+            Skin::Clair => "Clair",
         }
     }
 
@@ -80,13 +87,31 @@ impl Skin {
                 text: Color32::from_gray(0xe8),
                 text_dim: Color32::from_rgb(0x8a, 0x8a, 0x8e),
             },
+            Skin::Clair => Palette {
+                bg: Color32::from_rgb(0xe9, 0xe6, 0xdf),
+                deck: Color32::from_rgb(0xd6, 0xd2, 0xc8),
+                well: Color32::from_rgb(0xc4, 0xbf, 0xb4),
+                cell: Color32::from_rgb(0xcf, 0xcb, 0xc2),
+                cell_alt: Color32::from_rgb(0xdd, 0xd9, 0xd1),
+                widget: Color32::from_rgb(0xd9, 0xd5, 0xcc),
+                widget_hover: Color32::from_rgb(0xc9, 0xc4, 0xb9),
+                key_top: Color32::from_rgb(0xf4, 0xf2, 0xed),
+                key_bottom: Color32::from_rgb(0xcc, 0xc8, 0xbe),
+                key_icon: Color32::from_rgb(0x33, 0x33, 0x33),
+                text: Color32::from_gray(0x22),
+                text_dim: Color32::from_rgb(0x6a, 0x66, 0x5e),
+            },
         }
     }
 
     /// Applique le skin à toute l'interface egui.
     pub fn apply(self, ctx: &egui::Context) {
         let p = self.palette();
-        let mut v = egui::Visuals::dark();
+        let mut v = if self.is_light() {
+            egui::Visuals::light()
+        } else {
+            egui::Visuals::dark()
+        };
         v.panel_fill = p.bg;
         v.window_fill = p.deck;
         v.extreme_bg_color = p.well;
@@ -105,7 +130,15 @@ impl Skin {
         v.widgets.open.weak_bg_fill = p.widget_hover;
         v.selection.bg_fill = Color32::from_rgb(0xd0, 0x6a, 0x1e);
         v.selection.stroke = Stroke::new(1.0, Color32::WHITE);
-        ctx.set_visuals(v);
+        // Les deux thèmes reçoivent le skin et le thème est forcé : sinon eframe suit le thème du
+        // Mac au démarrage et le skin choisi disparaît.
+        ctx.set_theme(if self.is_light() {
+            egui::ThemePreference::Light
+        } else {
+            egui::ThemePreference::Dark
+        });
+        ctx.set_visuals_of(egui::Theme::Dark, v.clone());
+        ctx.set_visuals_of(egui::Theme::Light, v);
     }
 
     fn settings_path() -> Option<PathBuf> {
