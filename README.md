@@ -88,6 +88,17 @@ lancer `packaging/macos/build-dmg.sh`.
 
 L'app n'est pas signée par Apple : au premier lancement, faites **clic droit › Ouvrir**, puis **Ouvrir**.
 
+### Mises à jour automatiques
+
+Chaque fusion dans `main` publie une nouvelle version dans **Releases** (`v0.1.1`, `v0.1.2`…), avec le `.dmg`
+et `MPC-Sampler-mac.zip`. Pour passer à `0.2.0`, changez `version` dans `Cargo.toml`.
+
+Au démarrage, l'app compare sa version (affichée en bas à droite de la fenêtre et dans le titre) à la dernière
+publiée. Si elle est plus récente, une fenêtre propose **Mettre à jour et relancer** : l'app télécharge la
+nouvelle version, remplace « MPC Sampler.app » sur place et redémarre. Le téléchargement se fait sans
+quarantaine, donc pas de nouvelle alerte « Ouvrir quand même ». Le bouton ⟳ en bas à droite relance la recherche.
+L'app doit être dans le dossier **Applications** (pas lancée directement depuis le `.dmg`).
+
 ## Ligne de commande
 
 ```sh

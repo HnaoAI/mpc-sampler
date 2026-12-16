@@ -30,3 +30,6 @@ pub mod recorder;
 
 #[cfg(feature = "gui")]
 pub mod skin;
+
+#[cfg(feature = "gui")]
+pub mod update;
