@@ -13,6 +13,7 @@ use mpc_sampler::machine::Machine;
 use mpc_sampler::sample::{self, Sample};
 use mpc_sampler::sequencer::{Pattern, NUM_PADS};
 use mpc_sampler::synth;
+use mpc_sampler::tempo;
 
 #[derive(Parser)]
 #[command(
@@ -50,6 +51,11 @@ enum Cmd {
         /// Nombre de tours de boucle.
         #[arg(long, default_value_t = 4)]
         loops: u32,
+    },
+    /// Affiche le tempo (BPM) détecté dans un ou plusieurs fichiers audio.
+    Bpm {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
     },
     /// Joue la boucle en temps réel sur la carte son. Entrée pour arrêter.
     #[cfg(feature = "playback")]
@@ -164,6 +170,24 @@ fn main() -> Result<()> {
                 song.bpm,
                 song.swing
             );
+        }
+        Cmd::Bpm { files } => {
+            for f in files {
+                let (mono, sr) = sample::read_audio_mono(&f)?;
+                match tempo::estimate_bpm(&mono, sr) {
+                    Some(t) => println!(
+                        "{} : {:.1} BPM (fiabilité {}, {:.0} %{})",
+                        f.display(),
+                        t.bpm,
+                        t.reliability(),
+                        t.confidence * 100.0,
+                        t.loop_beats
+                            .map(|n| format!(", boucle de {n} temps"))
+                            .unwrap_or_default()
+                    ),
+                    None => println!("{} : pas de tempo net", f.display()),
+                }
+            }
         }
         #[cfg(feature = "playback")]
         Cmd::Play { song } => {

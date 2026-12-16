@@ -63,7 +63,8 @@ La fenêtre s'ouvre avec le kit de batterie acoustique et une boucle d'exemple.
 - Cliquez sur le **nom d'un pad** pour l'ouvrir dans l'éditeur en bas de la fenêtre :
   - **〰 Sample** : forme d'onde, marqueurs DÉBUT (vert) et FIN (rouge) à glisser, mode **Boucle**,
     **découpage** de la zone en 2, 4, 8 ou 16 tranches égales ou **aux attaques** (une tranche par coup) ;
-    les tranches vont sur le pad choisi et les suivants.
+    les tranches vont sur le pad choisi et les suivants. Au-dessus de la forme d'onde, le **tempo du son**
+    (BPM détecté, fiabilité, ×2 / ÷2) et un bouton pour l'**appliquer au projet**.
   - **🎚 Filtre & mix** : volume, panoramique, filtre passe-bas / passe-haut / passe-bande avec résonance,
     envois vers la réverbération et le delay.
   - **✨ Effets** : réverbération (taille, amortissement, niveau) et delay ping-pong calé sur le tempo.
@@ -120,6 +121,9 @@ cargo run --release -- play --kit ./mes-samples --pattern examples/boom-bap.txt 
 # Comparer avec / sans la couleur MPC (l'extension choisit le format : .wav, .aiff, .flac, .mp3)
 cargo run --release -- render avec.wav --pattern examples/boom-bap.txt
 cargo run --release -- render sans.wav --pattern examples/boom-bap.txt --clean
+
+# Tempo (BPM) d'un ou plusieurs fichiers
+cargo run --release -- bpm ma-boucle.wav autre-boucle.mp3
 
 # Comparer les machines
 cargo run --release -- render sp1200.wav --pattern examples/boom-bap.txt --machine sp1200
