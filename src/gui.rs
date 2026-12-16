@@ -161,6 +161,8 @@ pub struct App {
     /// Ordre des séquences actuellement envoyé au moteur.
     order: Vec<usize>,
     section_pos: Arc<AtomicU32>,
+    /// Position de lecture de chaque pad (tête de lecture de la forme d'onde).
+    pad_pos: Arc<[AtomicU32; NUM_PADS]>,
     quantize: Quantize,
     default_velocity: u8,
     note_repeat: bool,
@@ -221,6 +223,7 @@ impl App {
             .collect();
         let position = engine.position_handle();
         let section_pos = engine.section_handle();
+        let pad_pos = engine.pad_positions();
         let repeat_rx = engine.repeat_output();
         let midi_out = MidiOut::start(engine.midi_output());
         let _audio = audio::start(engine)?;
@@ -269,6 +272,7 @@ impl App {
             song_mode: false,
             order: vec![0],
             section_pos,
+            pad_pos,
             quantize: Quantize::Sixteenth,
             default_velocity: 100,
             note_repeat: false,
@@ -1447,6 +1451,20 @@ impl App {
         );
     }
 
+    /// Retire le son d'un pad : il redevient « (vide) ». Les notes et le mute restent.
+    fn clear_pad(&mut self, pad: usize) {
+        let name = std::mem::take(&mut self.pads[pad].name);
+        let muted = self.pads[pad].muted;
+        self.pads[pad] = Pad::default();
+        self.pads[pad].muted = muted;
+        self.ctrl.send(Command::SetSample {
+            pad,
+            sample: Arc::new(Sample::new("", Vec::new())),
+        });
+        self.apply_params(pad);
+        self.status = format!("Pad {} vidé ({name})", pad + 1);
+    }
+
     fn sample_tab(&mut self, ui: &mut egui::Ui) {
         let pad = self.selected;
         ui.horizontal(|ui| {
@@ -1457,6 +1475,14 @@ impl App {
                 {
                     self.load_file(pad, &p);
                 }
+            }
+            let has_sound = self.pads[pad].full.is_some();
+            if ui
+                .add_enabled(has_sound, egui::Button::new("🗑 Retirer le son"))
+                .on_hover_text("Vide ce pad (les notes de la grille restent en place)")
+                .clicked()
+            {
+                self.clear_pad(pad);
             }
             if ui.button("▶ Écouter").clicked() {
                 self.pad_hit(pad, self.default_velocity.max(100), false);
@@ -1612,6 +1638,16 @@ impl App {
             egui::FontId::proportional(11.0),
             red,
         );
+        // Tête de lecture : un trait blanc suit le son pendant qu'il joue.
+        let play = self.pad_pos[pad].load(Ordering::Relaxed);
+        if play > 0 {
+            let x = x_of((play - 1) as usize);
+            painter.vline(x, rect.y_range(), Stroke::new(2.0, Color32::WHITE));
+            ui.ctx().request_repaint();
+        } else if self.flash[pad].is_some_and(|t| t.elapsed().as_millis() < 300) {
+            // Le son vient d'être déclenché : on redessine jusqu'à ce que la tête apparaisse.
+            ui.ctx().request_repaint();
+        }
         // Glisser : déplace le marqueur le plus proche du pointeur.
         if let Some(pos) = resp.interact_pointer_pos() {
             if resp.dragged() || resp.clicked() {
