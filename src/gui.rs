@@ -32,8 +32,8 @@ use crate::midi::{self, MidiInputs, MidiOut};
 use crate::recorder::{self, Recording};
 use crate::sample::{self, Sample};
 use crate::sequencer::{
-    song_order, Note, Pattern, Quantize, Sequence, SongStep, MAX_BARS, MAX_SEQUENCES, NUM_PADS,
-    PPQN, TICKS_PER_STEP,
+    samples_per_tick, song_order, Note, Pattern, Quantize, Sequence, SongStep, MAX_BARS,
+    MAX_SEQUENCES, NUM_PADS, PPQN, TICKS_PER_STEP,
 };
 use crate::skin::{self, Skin, TransportKey};
 use crate::stretch;
@@ -73,6 +73,8 @@ struct Pad {
     peaks: Vec<(f32, f32)>,
     /// Fichier d'origine, pour la sauvegarde du projet.
     path: Option<PathBuf>,
+    /// Pastille de couleur devant le nom (stems : voix, batterie, basse, autres).
+    tag: Option<Color32>,
 }
 
 /// Tout ce qu'une opération peut changer, pour Annuler / Rétablir (Cmd+Z / Cmd+Maj+Z).
@@ -217,6 +219,8 @@ enum Tab {
     Record,
     Song,
     Midi,
+    #[cfg(feature = "stems")]
+    Stems,
 }
 
 /// Fichier projet (.mpcproj, JSON) : séquences, song, tempo, réglages et emplacement des sons.
@@ -332,6 +336,41 @@ pub struct App {
     /// Tempo détecté de la zone affichée : (pad, son, début, fin) → résultat, et facteur ×2 / ÷2
     /// choisi par l'utilisateur. Recalculé seulement quand la zone change.
     tempo: Option<(TempoKey, Option<TempoEstimate>, f32)>,
+    /// Onglet Stems : morceau choisi, séparation en cours, résultat.
+    #[cfg(feature = "stems")]
+    stems: stems_tab::StemsState,
+}
+
+#[cfg(feature = "stems")]
+mod stems_tab;
+
+/// Prépare des sons (couleur de la machine, fréquence du moteur) sur plusieurs threads,
+/// dans l'ordre reçu.
+fn prepare_parallel(
+    items: Vec<(String, Arc<(Vec<f32>, u32)>)>,
+    rate: u32,
+    colour: Option<ColourParams>,
+) -> Vec<Arc<Sample>> {
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let chunk = items.len().div_ceil(threads).max(1);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = items
+            .chunks(chunk)
+            .map(|part| {
+                scope.spawn(move || {
+                    part.iter()
+                        .map(|(name, src)| {
+                            Arc::new(Sample::prepare(name, &src.0, src.1, rate, colour.as_ref()))
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().expect("préparation d'un son"))
+            .collect()
+    })
 }
 
 /// Ce qui identifie la zone analysée : pad, adresse de l'audio, début, fin.
@@ -415,6 +454,8 @@ impl App {
             loop_anchor: LoopAnchor::default(),
             first_hit: None,
             tempo: None,
+            #[cfg(feature = "stems")]
+            stems: stems_tab::StemsState::from_env(),
             rec_inputs: Vec::new(),
             rec_input: 0,
             rec_threshold: 0.05,
@@ -499,10 +540,22 @@ impl App {
             self.sample_rate,
             self.colour_params().as_ref(),
         ));
+        self.set_prepared(pad, name, Arc::new((mono, sr)), full);
+    }
+
+    /// Comme [`Self::set_source`], avec le son déjà préparé (calculé hors de l'interface).
+    fn set_prepared(
+        &mut self,
+        pad: usize,
+        name: String,
+        source: Arc<(Vec<f32>, u32)>,
+        full: Arc<Sample>,
+    ) {
         let p = &mut self.pads[pad];
         p.name = name;
-        p.source = Some(Arc::new((mono, sr)));
+        p.source = Some(source);
         p.path = None;
+        p.tag = None;
         p.start = 0;
         p.end = full.data.len();
         p.looping = false;
@@ -553,7 +606,9 @@ impl App {
             let target = pad + i;
             let peaks = self.pads[pad].peaks.clone();
             let src_path = self.pads[pad].path.clone();
+            let tag = self.pads[pad].tag;
             let t = &mut self.pads[target];
+            t.tag = tag;
             t.name = format!("{base} {}", i + 1);
             t.source = Some(source.clone());
             t.path = src_path;
@@ -616,27 +671,37 @@ impl App {
     /// Recalcule tous les sons (après changement de la couleur).
     fn reprepare_all(&mut self) {
         // Les tranches d'un même son partagent la source : on ne la traite qu'une fois.
+        // Les sons distincts sont recalculés en parallèle (stems de morceaux entiers : long).
         type SourceKey = *const (Vec<f32>, u32);
-        let mut done: Vec<(SourceKey, Arc<Sample>)> = Vec::new();
+        let mut jobs: Vec<(SourceKey, String, Arc<(Vec<f32>, u32)>)> = Vec::new();
+        for pad in &self.pads {
+            if let Some(src) = &pad.source {
+                let key = Arc::as_ptr(src);
+                if !jobs.iter().any(|(k, _, _)| *k == key) {
+                    jobs.push((key, pad.name.clone(), src.clone()));
+                }
+            }
+        }
+        let colour = self.colour_params();
+        let rate = self.sample_rate;
+        let prepared = prepare_parallel(
+            jobs.iter()
+                .map(|(_, name, src)| (name.clone(), src.clone()))
+                .collect(),
+            rate,
+            colour,
+        );
+        let done: Vec<(SourceKey, Arc<Sample>)> =
+            jobs.iter().map(|(k, _, _)| *k).zip(prepared).collect();
         for pad in 0..NUM_PADS {
             let Some(src) = self.pads[pad].source.clone() else {
                 continue;
             };
             let key = Arc::as_ptr(&src);
-            let full = match done.iter().find(|(k, _)| *k == key) {
-                Some((_, f)) => f.clone(),
-                None => {
-                    let f = Arc::new(Sample::prepare(
-                        &self.pads[pad].name,
-                        &src.0,
-                        src.1,
-                        self.sample_rate,
-                        self.colour_params().as_ref(),
-                    ));
-                    done.push((key, f.clone()));
-                    f
-                }
+            let Some((_, full)) = done.iter().find(|(k, _)| *k == key) else {
+                continue;
             };
+            let full = full.clone();
             self.pads[pad].peaks = compute_peaks(&full.data);
             self.pads[pad].full = Some(full);
             self.apply_region(pad);
@@ -1333,6 +1398,56 @@ impl App {
         }
     }
 
+    /// Premier pad joué par la séquence courante dont le son (zone DÉBUT–FIN, accord compris)
+    /// dure plus que la séquence : (pad, durée en secondes, mesures qu'il faudrait).
+    fn long_sound(&self) -> Option<(usize, f64, usize)> {
+        let spt = samples_per_tick(self.sample_rate, self.bpm);
+        self.pads.iter().enumerate().find_map(|(pad, p)| {
+            let s = p.prepared.as_ref()?;
+            let samples = s.region_len() as f64 / crate::engine::tune_ratio(p.params.tune);
+            let bars = self.seq().bars_to_fit(pad, samples / spt)?;
+            Some((pad, samples / self.sample_rate as f64, bars))
+        })
+    }
+
+    /// Un son plus long que la séquence est relancé au début à chaque tour de boucle, par-dessus
+    /// sa suite : on le signale et on propose d'allonger la séquence à sa durée.
+    fn long_sound_hint(&mut self, ui: &mut egui::Ui) {
+        let Some((pad, secs, bars)) = self.long_sound() else {
+            return;
+        };
+        let cur = self.seq().bars;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                egui::RichText::new(format!(
+                    "⚠ « {} » (pad {}) dure {secs:.1} s, plus que la séquence ({cur} mesure{}) : \
+                     il repart au début à chaque tour.",
+                    self.pads[pad].name,
+                    pad + 1,
+                    if cur > 1 { "s" } else { "" }
+                ))
+                .color(Color32::from_rgb(230, 160, 60)),
+            );
+            let full = bars >= MAX_BARS;
+            if ui
+                .button(format!("⟷ Séquence à {bars} mesures"))
+                .on_hover_text(if full {
+                    "La séquence est limitée à 64 mesures : le son sera encore relancé avant sa fin."
+                        .to_string()
+                } else {
+                    "Le son joue en entier puis repart sur le temps. Les autres pistes sont \
+                     recopiées sur les nouvelles mesures. Cmd+Z pour annuler."
+                        .to_string()
+                })
+                .clicked()
+            {
+                self.seq_mut().fit_to_sound(pad, bars);
+                self.push_arrangement();
+                self.status = format!("Séquence allongée à {bars} mesures pour « {} »", self.pads[pad].name);
+            }
+        });
+    }
+
     /// Barre de la séquence : choix parmi 99, nom, longueur, quantification, vélocité.
     fn sequence_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
@@ -1446,6 +1561,9 @@ impl App {
             ] {
                 ui.selectable_value(&mut self.tab, t, label);
             }
+            #[cfg(feature = "stems")]
+            ui.selectable_value(&mut self.tab, Tab::Stems, "✂ Stems")
+                .on_hover_text("Séparer un morceau en voix, batterie, basse et autres");
             ui.separator();
             let pad = self.selected;
             let name = if self.pads[pad].name.is_empty() {
@@ -1456,6 +1574,10 @@ impl App {
             if matches!(self.tab, Tab::Sample | Tab::Mix | Tab::Record) {
                 ui.strong(format!("Pad {} : {}", pad + 1, name));
             }
+            #[cfg(feature = "stems")]
+            if self.tab == Tab::Stems {
+                ui.weak("Séparer un morceau en voix, batterie, basse et autres");
+            }
         });
         ui.separator();
         match self.tab {
@@ -1465,6 +1587,8 @@ impl App {
             Tab::Record => self.record_tab(ui),
             Tab::Song => self.song_tab(ui),
             Tab::Midi => self.midi_tab(ui),
+            #[cfg(feature = "stems")]
+            Tab::Stems => self.stems_tab(ui),
         }
     }
 
@@ -2611,7 +2735,7 @@ impl App {
                     } else {
                         self.pads[pad].name.clone()
                     };
-                    if ui
+                    let resp = ui
                         .add_sized(
                             [150.0, row_h - 2.0],
                             egui::Button::new(name)
@@ -2620,9 +2744,12 @@ impl App {
                         )
                         .on_hover_text(
                             "Sélectionner ce pad pour l'éditer (forme d'onde, filtre, effets)",
-                        )
-                        .clicked()
-                    {
+                        );
+                    if let Some(c) = self.pads[pad].tag {
+                        let at = egui::pos2(resp.rect.left() + 10.0, resp.rect.center().y);
+                        ui.painter().circle_filled(at, 4.0, c);
+                    }
+                    if resp.clicked() {
                         self.selected = pad;
                     }
                 });
@@ -3387,6 +3514,12 @@ impl eframe::App for App {
         {
             ctx.request_repaint_after(std::time::Duration::from_millis(30));
         }
+        // Séparation et pose des stems : résultats des threads, même hors de l'onglet.
+        #[cfg(feature = "stems")]
+        {
+            self.poll_stems();
+            self.poll_placing();
+        }
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(format!("{}   ·   Clic : coup   ·   Clic droit : accent   ·   Molette : vélocité   ·   Espace : lecture   ·   Pads : WXCV / QSDF / AZER / 1234", self.status));
@@ -3408,6 +3541,7 @@ impl eframe::App for App {
             self.transport_ui(ui);
             ui.separator();
             self.sequence_bar(ui);
+            self.long_sound_hint(ui);
             ui.separator();
             // La grille prend la hauteur dont elle a besoin (défilement au-delà) et les
             // touches de transport se placent juste en dessous, centrées.
