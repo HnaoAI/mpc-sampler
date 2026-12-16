@@ -49,6 +49,8 @@ const ENV_RATE: f32 = 200.0;
 /// Écart maximal (en secondes) utilisé pour noter un tempo.
 const MAX_SCORE_LAG: f32 = 2.5;
 /// En dessous, on considère qu'il n'y a pas de rythme.
+/// Écart (en images de 5 ms) sur lequel on mesure la montée d'énergie.
+const DIFF_FRAMES: usize = 4;
 const MIN_CONFIDENCE: f32 = 0.15;
 
 /// Estime le tempo d'un son mono. `None` : son trop court ou sans rythme net.
@@ -273,7 +275,11 @@ fn onset_envelope(data: &[f32], sample_rate: u32) -> Vec<f32> {
             if i == 0 {
                 return 0.0;
             }
-            (0..3).map(|k| (log[i][k] - log[i - 1][k]).max(0.0)).sum()
+            // Montée sur DIFF_FRAMES images : une attaque douce (cordes, nappe rythmée) compte aussi.
+            let j = i.saturating_sub(DIFF_FRAMES);
+            (0..3)
+                .map(|k| (log[i][k] - log[j][k]).max(0.0))
+                .sum::<f32>()
         })
         .collect();
     // On retire la moyenne locale (~0,3 s) pour ne garder que les pics.
@@ -546,6 +552,42 @@ mod tests {
         for f in &files {
             let (mono, sr) = crate::sample::read_audio_mono(f).unwrap();
             assert_eq!(estimate_bpm(&mono, sr), None, "{}", f.display());
+        }
+    }
+
+    #[test]
+    fn melodic_loops_with_soft_attacks() {
+        // Accords de piano (attaque 30 ms) et cordes liées (attaque 150 ms, un accord tous les
+        // deux temps), sans aucune batterie.
+        let sr = SR as f32;
+        let bpm = 90.0f32;
+        let beat = 60.0 / bpm;
+        let n = (sr * beat * 16.0).round() as usize;
+        let chords = [
+            [220.0f32, 277.0, 330.0],
+            [196.0, 247.0, 294.0],
+            [175.0, 220.0, 262.0],
+        ];
+        let render = |step: usize, attack: f32, decay: f32| -> Vec<f32> {
+            (0..n)
+                .map(|i| {
+                    let t = i as f32 / sr;
+                    let k = (t / (beat * step as f32)) as usize;
+                    let tt = t - k as f32 * beat * step as f32;
+                    let env = (tt / attack).min(1.0) * (-tt * decay).exp();
+                    chords[k % 3]
+                        .iter()
+                        .map(|f| 0.15 * env * (2.0 * std::f32::consts::PI * f * tt).sin())
+                        .sum()
+                })
+                .collect()
+        };
+        for (name, d) in [
+            ("piano", render(1, 0.03, 2.5)),
+            ("cordes", render(2, 0.15, 0.0)),
+        ] {
+            let e = estimate_bpm(&d, SR).unwrap_or_else(|| panic!("{name} : rien trouvé"));
+            assert!(close(e.bpm, bpm, 0.1), "{name} → {e:?}");
         }
     }
 

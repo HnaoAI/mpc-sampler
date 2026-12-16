@@ -139,11 +139,13 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 - « ↺ Son entier » remet les marqueurs aux extrémités.
 
 # Tempo du son (BPM)
-- Au-dessus de la forme d'onde, l'app affiche le tempo de la zone entre DÉBUT et FIN, et sa fiabilité (élevée, moyenne, faible). Il est recalculé dès que tu lâches un marqueur.
+- Au-dessus de la forme d'onde, la ligne « Tempo du son » affiche le tempo du sample du pad sélectionné (la zone entre DÉBUT et FIN), calculé à partir de ses coups, et sa fiabilité (élevée, moyenne, faible). Ce n'est pas le tempo du projet, qui reste en haut de la fenêtre. Il est recalculé dès que tu lâches un marqueur.
 - Si la zone dure un nombre exact de temps (« boucle de 8 temps (2 mesures) »), c'est une boucle et son tempo est exact.
 - Il arrive que le tempo trouvé soit le double ou la moitié du vrai (boucle très lente, rythme « half-time ») : « ×2 » et « ÷2 » corrigent.
-- « ⇥ Appliquer au projet » règle le tempo du projet sur celui du son (le bouton montre l'ancien et le nouveau tempo). Une fois fait, il affiche « ✓ Tempo du projet ». Cmd + Z annule.
-- Sur un son sans rythme (nappe, coup isolé, voix) ou une zone trop courte, l'app affiche « pas de rythme net » plutôt que d'inventer un tempo : il faut au moins quatre coups réguliers.
+- « ⇥ Appliquer au projet » règle le tempo du projet sur celui du son (le bouton montre l'ancien et le nouveau tempo). Une fois fait, il affiche « ✓ Déjà le tempo du projet » : les deux tempos sont égaux. Cmd + Z annule.
+- Si le sample a été fait au tempo du projet (export de l'app, enregistrement du son du Mac pendant la lecture), il est normal de retrouver le même chiffre.
+- Sur un son sans rythme (nappe tenue, coup isolé, voix) ou une zone trop courte, l'app affiche « introuvable » plutôt que d'inventer un tempo : il faut au moins quatre coups réguliers. « Boucle auto » se cale alors sur le tempo du projet, et l'indique.
+- Le tempo du son apparaît depuis la version 0.1.10 (numéro en haut à droite).
 
 # Boucle auto (1 ou 2 mesures)
 - Sous le tempo du son, « ⟲ 1 mesure » et « ⟲ 2 mesures » règlent DÉBUT et FIN sur une boucle exacte, cochent « Boucle » et zooment sur la zone. Une mesure à 4 temps dure 240 ÷ BPM secondes (2,61 s à 92 BPM).
