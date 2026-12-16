@@ -1332,7 +1332,6 @@ impl App {
         }
     }
 
-    /// Barre de la séquence : choix parmi 99, nom, longueur, quantification, vélocité.
     /// Premier pad joué par la séquence courante dont le son (zone DÉBUT–FIN, accord compris)
     /// dure plus que la séquence : (pad, durée en secondes, mesures qu'il faudrait).
     fn long_sound(&self) -> Option<(usize, f64, usize)> {
@@ -1383,6 +1382,7 @@ impl App {
         });
     }
 
+    /// Barre de la séquence : choix parmi 99, nom, longueur, quantification, vélocité.
     fn sequence_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             if ui
