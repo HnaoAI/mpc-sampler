@@ -105,7 +105,11 @@ impl Skin {
         v.widgets.open.weak_bg_fill = p.widget_hover;
         v.selection.bg_fill = Color32::from_rgb(0xd0, 0x6a, 0x1e);
         v.selection.stroke = Stroke::new(1.0, Color32::WHITE);
-        ctx.set_visuals(v);
+        // Les deux thèmes reçoivent le skin, et on force le thème sombre : sinon, sur un Mac
+        // en mode clair, eframe bascule au démarrage sur le thème clair et le skin disparaît.
+        ctx.set_theme(egui::ThemePreference::Dark);
+        ctx.set_visuals_of(egui::Theme::Dark, v.clone());
+        ctx.set_visuals_of(egui::Theme::Light, v);
     }
 
     fn settings_path() -> Option<PathBuf> {
