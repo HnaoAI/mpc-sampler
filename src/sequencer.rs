@@ -244,6 +244,33 @@ impl Sequence {
         self.sort();
     }
 
+    /// Nombre de mesures qu'il faut pour qu'un son de `sound_ticks` ticks, lancé par la première
+    /// note du pad, joue en entier avant que la séquence ne reboucle et le relance au début.
+    /// `None` si le pad n'a pas de note ou si le son tient déjà dans la séquence.
+    pub fn bars_to_fit(&self, pad: usize, sound_ticks: f64) -> Option<usize> {
+        // Un dépassement de moins d'un quart de pas ne s'entend pas : on ne rallonge pas pour si peu.
+        const TOLERANCE: f64 = (TICKS_PER_STEP / 4) as f64;
+        let first = self.notes.iter().find(|n| n.pad == pad)?.tick as f64;
+        let needed = first + sound_ticks - TOLERANCE;
+        if !needed.is_finite() || needed <= self.length_ticks() as f64 {
+            return None;
+        }
+        let bars = ((needed / TICKS_PER_BAR as f64).ceil() as usize).min(MAX_BARS);
+        (bars > self.bars).then_some(bars)
+    }
+
+    /// Allonge la séquence à `bars` mesures pour laisser jouer le son du pad en entier :
+    /// les autres pistes sont recopiées comme avec [`Sequence::set_bars`], mais pas les notes
+    /// de ce pad, qui relanceraient le son au milieu de lui-même.
+    pub fn fit_to_sound(&mut self, pad: usize, bars: usize) {
+        let old_len = self.length_ticks();
+        if bars <= self.bars {
+            return;
+        }
+        self.set_bars(bars);
+        self.notes.retain(|n| n.pad != pad || n.tick < old_len);
+    }
+
     /// Cale toutes les notes sur la grille `q` (les doublons créés sont fusionnés).
     pub fn quantize(&mut self, q: Quantize) {
         let len = self.length_ticks();
@@ -448,6 +475,36 @@ mod tests {
         p.set_bars(1);
         assert_eq!(p.get(5, 19), 0);
         assert_eq!(p.get(5, 3), 127);
+    }
+
+    #[test]
+    fn fit_to_sound_lengthens_without_retriggering_the_long_sound() {
+        // Pad 0 : un son de 2,5 mesures sur le premier temps. Pad 1 : un coup au pas 5.
+        let mut s =
+            Sequence::parse("1 x . . . . . . . . . . . . . . .\n2 . . . . x . . . . . . . . . . .")
+                .unwrap();
+        let long = 2.5 * TICKS_PER_BAR as f64;
+        assert_eq!(s.bars_to_fit(0, long), Some(3));
+        assert_eq!(s.bars_to_fit(1, 10.0), None, "son court : rien à faire");
+        assert_eq!(s.bars_to_fit(5, long), None, "pad sans note");
+        // Un son qui dépasse d'un souffle (moins d'un quart de pas) ne rallonge pas.
+        assert_eq!(s.bars_to_fit(0, TICKS_PER_BAR as f64 + 3.0), None);
+        s.fit_to_sound(0, 3);
+        assert_eq!(s.bars, 3);
+        let ticks = |pad| -> Vec<u32> {
+            s.notes
+                .iter()
+                .filter(|n| n.pad == pad)
+                .map(|n| n.tick)
+                .collect()
+        };
+        assert_eq!(ticks(0), vec![0], "le son long n'est lancé qu'une fois");
+        assert_eq!(
+            ticks(1),
+            vec![96, TICKS_PER_BAR + 96, 2 * TICKS_PER_BAR + 96],
+            "les autres pistes sont recopiées"
+        );
+        assert_eq!(s.bars_to_fit(0, long), None);
     }
 
     #[test]

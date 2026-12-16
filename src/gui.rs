@@ -32,8 +32,8 @@ use crate::midi::{self, MidiInputs, MidiOut};
 use crate::recorder::{self, Recording};
 use crate::sample::{self, Sample};
 use crate::sequencer::{
-    song_order, Note, Pattern, Quantize, Sequence, SongStep, MAX_BARS, MAX_SEQUENCES, NUM_PADS,
-    PPQN, TICKS_PER_STEP,
+    samples_per_tick, song_order, Note, Pattern, Quantize, Sequence, SongStep, MAX_BARS,
+    MAX_SEQUENCES, NUM_PADS, PPQN, TICKS_PER_STEP,
 };
 use crate::skin::{self, Skin, TransportKey};
 use crate::synth;
@@ -1333,6 +1333,56 @@ impl App {
     }
 
     /// Barre de la séquence : choix parmi 99, nom, longueur, quantification, vélocité.
+    /// Premier pad joué par la séquence courante dont le son (zone DÉBUT–FIN, accord compris)
+    /// dure plus que la séquence : (pad, durée en secondes, mesures qu'il faudrait).
+    fn long_sound(&self) -> Option<(usize, f64, usize)> {
+        let spt = samples_per_tick(self.sample_rate, self.bpm);
+        self.pads.iter().enumerate().find_map(|(pad, p)| {
+            let s = p.prepared.as_ref()?;
+            let samples = s.region_len() as f64 / crate::engine::tune_ratio(p.params.tune);
+            let bars = self.seq().bars_to_fit(pad, samples / spt)?;
+            Some((pad, samples / self.sample_rate as f64, bars))
+        })
+    }
+
+    /// Un son plus long que la séquence est relancé au début à chaque tour de boucle, par-dessus
+    /// sa suite : on le signale et on propose d'allonger la séquence à sa durée.
+    fn long_sound_hint(&mut self, ui: &mut egui::Ui) {
+        let Some((pad, secs, bars)) = self.long_sound() else {
+            return;
+        };
+        let cur = self.seq().bars;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                egui::RichText::new(format!(
+                    "⚠ « {} » (pad {}) dure {secs:.1} s, plus que la séquence ({cur} mesure{}) : \
+                     il repart au début à chaque tour.",
+                    self.pads[pad].name,
+                    pad + 1,
+                    if cur > 1 { "s" } else { "" }
+                ))
+                .color(Color32::from_rgb(230, 160, 60)),
+            );
+            let full = bars >= MAX_BARS;
+            if ui
+                .button(format!("⟷ Séquence à {bars} mesures"))
+                .on_hover_text(if full {
+                    "La séquence est limitée à 64 mesures : le son sera encore relancé avant sa fin."
+                        .to_string()
+                } else {
+                    "Le son joue en entier puis repart sur le temps. Les autres pistes sont \
+                     recopiées sur les nouvelles mesures. Cmd+Z pour annuler."
+                        .to_string()
+                })
+                .clicked()
+            {
+                self.seq_mut().fit_to_sound(pad, bars);
+                self.push_arrangement();
+                self.status = format!("Séquence allongée à {bars} mesures pour « {} »", self.pads[pad].name);
+            }
+        });
+    }
+
     fn sequence_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             if ui
@@ -3306,6 +3356,7 @@ impl eframe::App for App {
             self.transport_ui(ui);
             ui.separator();
             self.sequence_bar(ui);
+            self.long_sound_hint(ui);
             ui.separator();
             // La grille prend la hauteur dont elle a besoin (défilement au-delà) et les
             // touches de transport se placent juste en dessous, centrées.
