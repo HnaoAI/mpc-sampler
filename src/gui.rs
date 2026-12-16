@@ -226,7 +226,8 @@ impl App {
         let _audio = audio::start(engine)?;
         let (midi_tx, midi_rx) = mpsc::channel();
         let repeat_flag = Arc::new(AtomicBool::new(false));
-        let skin = Skin::load();
+        let prefs = skin::Settings::load();
+        let skin = prefs.skin;
         skin.apply(&ctx);
         let ui_ctx = ctx.clone();
         let midi = midi::connect_all(midi_ctrls, midi_tx, repeat_flag.clone(), move || {
@@ -239,12 +240,12 @@ impl App {
             sample_rate,
             pads: (0..NUM_PADS).map(|_| Pad::default()).collect(),
             bpm: 92.0,
-            swing: 58.0,
+            swing: prefs.machine.clock().snap_swing(58.0),
             playing: false,
             paused: false,
             skin,
-            colour_on: true,
-            machine: Machine::default(),
+            colour_on: prefs.colour_on,
+            machine: prefs.machine,
             visible_rows: 8,
             status: String::new(),
             recording: false,
@@ -1005,6 +1006,7 @@ impl App {
                                 if self.colour_on {
                                     self.reprepare_all();
                                 }
+                                self.save_prefs();
                                 self.status = format!(
                                     "Machine : {} ({})",
                                     self.machine.label(),
@@ -1017,6 +1019,7 @@ impl App {
                                 .changed()
                             {
                                 self.reprepare_all();
+                                self.save_prefs();
                             }
                             ui.separator();
                             ui.label("Skin");
@@ -1024,7 +1027,7 @@ impl App {
                                 if ui.selectable_label(self.skin == sk, sk.label()).clicked() && self.skin != sk {
                                     self.skin = sk;
                                     sk.apply(ui.ctx());
-                                    sk.save();
+                                    self.save_prefs();
                                 }
                             }
                         });
@@ -2159,6 +2162,16 @@ impl App {
 }
 
 impl App {
+    /// Garde skin, case « Couleur » et machine pour le prochain lancement.
+    fn save_prefs(&self) {
+        skin::Settings {
+            skin: self.skin,
+            colour_on: self.colour_on,
+            machine: self.machine,
+        }
+        .save();
+    }
+
     /// Molette de vélocité : règle la dernière note posée ou réglée dans la grille, sinon la
     /// vélocité des nouvelles notes.
     fn velocity_knob_ui(&mut self, ui: &mut egui::Ui) {

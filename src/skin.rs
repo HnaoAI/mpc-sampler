@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use eframe::egui::{self, Color32, CornerRadius, Sense, Stroke, Vec2};
 use serde::{Deserialize, Serialize};
 
+use crate::machine::Machine;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Skin {
     #[default]
@@ -120,28 +122,55 @@ impl Skin {
 
     /// Skin enregistré lors de la dernière session (gris anthracite par défaut).
     pub fn load() -> Skin {
-        Self::settings_path()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|s| serde_json::from_str::<Settings>(&s).ok())
-            .map(|s| s.skin)
-            .unwrap_or_default()
+        Settings::load().skin
     }
+}
 
-    pub fn save(self) {
-        if let Some(p) = Self::settings_path() {
-            if let Some(dir) = p.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            if let Ok(s) = serde_json::to_string_pretty(&Settings { skin: self }) {
-                let _ = std::fs::write(p, s);
-            }
+/// Réglages gardés d'une session à l'autre (skin, case « Couleur », machine).
+#[derive(Serialize, Deserialize, Clone, Copy)]
+pub struct Settings {
+    #[serde(default)]
+    pub skin: Skin,
+    /// Case « Couleur » : son de la machine (cochée par défaut).
+    #[serde(default = "yes")]
+    pub colour_on: bool,
+    #[serde(default)]
+    pub machine: Machine,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            skin: Skin::default(),
+            colour_on: true,
+            machine: Machine::default(),
         }
     }
 }
 
-#[derive(Serialize, Deserialize)]
-struct Settings {
-    skin: Skin,
+impl Settings {
+    /// Réglages de la dernière session (valeurs par défaut s'il n'y en a pas).
+    pub fn load() -> Settings {
+        Skin::settings_path()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|s| serde_json::from_str::<Settings>(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) {
+        if let Some(p) = Skin::settings_path() {
+            if let Some(dir) = p.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            if let Ok(s) = serde_json::to_string_pretty(self) {
+                let _ = std::fs::write(p, s);
+            }
+        }
+    }
 }
 
 /// Pictogramme d'une touche de transport.
