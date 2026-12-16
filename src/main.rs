@@ -57,6 +57,15 @@ enum Cmd {
         #[arg(required = true)]
         files: Vec<PathBuf>,
     },
+    /// Sépare un morceau en 4 stems (voix, batterie, basse, autres) avec HT-Demucs.
+    /// Le modèle (~200 Mo) est téléchargé au premier usage.
+    #[cfg(feature = "stems")]
+    Stems {
+        input: PathBuf,
+        /// Dossier où créer « <morceau> - stems » (par défaut : à côté du morceau).
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Joue la boucle en temps réel sur la carte son. Entrée pour arrêter.
     #[cfg(feature = "playback")]
     Play {
@@ -188,6 +197,47 @@ fn main() -> Result<()> {
                     None => println!("{} : pas de tempo net", f.display()),
                 }
             }
+        }
+        #[cfg(feature = "stems")]
+        Cmd::Stems { input, out } => {
+            use mpc_sampler::stems::{self, Progress};
+            use std::io::Write;
+            let out = match out {
+                Some(o) => o,
+                None => input
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| PathBuf::from(".")),
+            };
+            if !stems::model_is_cached() {
+                println!("Premier usage : téléchargement du modèle HT-Demucs (~200 Mo)…");
+            }
+            let sep = stems::separate(&input, &out, &Default::default(), |p| {
+                let line = match p {
+                    Progress::Telechargement { recu, total } if total > 0 => {
+                        format!("Téléchargement {:>3} %", recu * 100 / total)
+                    }
+                    Progress::Telechargement { recu, .. } => {
+                        format!("Téléchargement {} Mo", recu / 1_000_000)
+                    }
+                    Progress::Preparation => "Préparation…".into(),
+                    Progress::Analyse(x) => format!("Séparation {:>3.0} %", x * 100.0),
+                    Progress::Ecriture(x) => format!("Écriture {:>3.0} %", x * 100.0),
+                    Progress::Termine => "Terminé".into(),
+                };
+                print!("\r{line:<30}");
+                let _ = std::io::stdout().flush();
+            })?;
+            println!();
+            for (kind, path) in &sep.stems {
+                println!("{:<9} {}", kind.label(), path.display());
+            }
+            println!(
+                "{:.1} s de musique séparés en {:.1} s (téléchargement exclu)",
+                sep.duree_morceau.as_secs_f64(),
+                sep.elapsed.as_secs_f64()
+            );
         }
         #[cfg(feature = "playback")]
         Cmd::Play { song } => {

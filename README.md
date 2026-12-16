@@ -133,6 +133,18 @@ cargo run --release -- render mpc3000.wav --pattern examples/boom-bap.txt --mach
 cargo run --release -- process mon-sample.wav mon-sample-mpc.wav --drive 0.3 --mu 24
 ```
 
+### Séparation en stems (en cours d'intégration)
+
+Avec la fonctionnalité `stems`, un morceau est séparé en 4 fichiers : voix, batterie, basse et
+autres, par HT-Demucs v4 (licence MIT) via ONNX Runtime, accéléré par Core ML sur Mac
+(environ 12 s par minute de musique sur un M3 Pro, 4 à 5 Go de mémoire).
+Le modèle (~200 Mo) est téléchargé au premier usage puis gardé en cache.
+
+```sh
+cargo run --release --features stems -- stems mon-morceau.mp3            # crée « mon-morceau - stems/ » à côté
+cargo test --no-default-features --features stems-mock --test stems_mock # test sans modèle ni Internet
+```
+
 Le dossier `--kit` est lu par ordre alphabétique : nommez les fichiers `01_kick.wav`, `02_snare.wav`, etc.
 Les fichiers vont sur les pads 1 à 16 dans cet ordre.
 
@@ -162,6 +174,7 @@ Une ligne par piste : le numéro de pad (1 à 16), puis un caractère par double
 
 ## Architecture
 
+- `src/stems.rs` (feature `stems`) : séparation voix / batterie / basse / autres, téléchargement du modèle, avancement.
 - `src/dsp.rs` : saturation, rééchantillonnage sinc fenêtré (filtres intégrés), quantification loi µ.
   La couleur est calculée une fois au chargement de chaque sample.
 - `src/sequencer.rs` : horloge 96 PPQN, swing (seule la 2e double-croche de chaque croche est retardée), grille.
