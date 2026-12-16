@@ -3,7 +3,7 @@
 //! Mise en forme minimale du texte : une ligne « # » = intertitre, « - » = puce,
 //! « > » = astuce, ligne vide = nouveau paragraphe.
 
-use eframe::egui::{self, RichText};
+use eframe::egui;
 
 pub struct Chapter {
     pub title: &'static str,
@@ -27,6 +27,11 @@ Un kit de batterie acoustique est déjà chargé : chaque ligne du séquenceur e
 - Mets tes propres sons : clique sur le nom d'une ligne puis « 📂 Charger un son » en bas, ou « Charger un kit (dossier) » pour tout un dossier.
 - Enregistre ton travail avec « 💾 Enregistrer le projet » (Cmd+S). De toute façon, l'app fait une sauvegarde automatique toutes les 30 secondes.
 - Une erreur ? Cmd+Z annule la dernière opération.
+
+# Trouver une réponse dans l'aide
+- Tape un mot dans « 🔍 Rechercher dans l'aide », en haut à gauche de cette fenêtre (Cmd+F quand l'aide est ouverte) : seuls les chapitres qui en parlent restent dans le sommaire, et les passages trouvés s'affichent, surlignés.
+- Les majuscules et les accents ne comptent pas : « velocite » trouve « vélocité ». Avec plusieurs mots, un chapitre doit les contenir tous.
+- Clique sur un passage pour ouvrir son chapitre (les mots restent surlignés), « ← Résultats » pour revenir à la liste, ✕ pour effacer la recherche.
 
 # Faire une boucle à partir d'un son
 - Charge un morceau ou un break sur un pad, puis regarde « Tempo du son » au-dessus de la forme d'onde.
@@ -292,6 +297,7 @@ Les 4 stems sont rangés dans Musique › MPC Sampler › Stems › « nom du mo
 - Cmd+Z : annuler la dernière opération
 - Cmd+Maj+Z ou Cmd+Y : rétablir
 - Cmd+S : enregistrer le projet
+- Cmd+F (aide ouverte) : rechercher dans l'aide
 
 # Pads (clavier Mac français)
 - W X C V : pads 1 à 4
@@ -308,27 +314,217 @@ Les 4 stems sont rangés dans Musique › MPC Sampler › Stems › « nom du mo
     },
 ];
 
-/// Affiche le texte d'un chapitre.
-pub fn show_body(ui: &mut egui::Ui, body: &str) {
+/// Affiche le texte d'un chapitre, en surlignant les mots de `terms`
+/// (liste vide = rien à surligner).
+pub fn show_body(ui: &mut egui::Ui, body: &str, terms: &[String]) {
     for line in body.lines() {
         let line = line.trim_end();
         if line.is_empty() {
             ui.add_space(6.0);
         } else if let Some(h) = line.strip_prefix("# ") {
             ui.add_space(4.0);
-            ui.label(RichText::new(h).strong().size(15.0));
+            let fmt = egui::TextFormat::simple(
+                egui::FontId::proportional(15.0),
+                ui.visuals().strong_text_color(),
+            );
+            let job = highlighted(ui, h, terms, fmt);
+            ui.label(job);
         } else if let Some(item) = line.strip_prefix("- ") {
             ui.horizontal_top(|ui| {
                 ui.add_space(8.0);
                 ui.label("•");
-                ui.add(egui::Label::new(item).wrap());
+                let job = highlighted(ui, item, terms, body_format(ui));
+                ui.add(egui::Label::new(job).wrap());
             });
         } else if let Some(tip) = line.strip_prefix("> ") {
-            ui.label(RichText::new(tip).italics().weak());
+            let mut fmt = body_format(ui);
+            fmt.italics = true;
+            fmt.color = ui.visuals().weak_text_color();
+            let job = highlighted(ui, tip, terms, fmt);
+            ui.label(job);
         } else {
-            ui.label(line);
+            let job = highlighted(ui, line, terms, body_format(ui));
+            ui.label(job);
         }
     }
+}
+
+/// Mise en forme du texte courant de l'aide.
+pub fn body_format(ui: &egui::Ui) -> egui::TextFormat {
+    egui::TextFormat::simple(
+        egui::TextStyle::Body.resolve(ui.style()),
+        ui.visuals().text_color(),
+    )
+}
+
+/// Une ligne du texte sans sa marque de mise en forme, pour l'aperçu des
+/// résultats de recherche.
+pub fn plain_line(line: &str) -> String {
+    if let Some(h) = line.strip_prefix("# ") {
+        h.to_string()
+    } else if let Some(item) = line.strip_prefix("- ") {
+        format!("• {item}")
+    } else if let Some(tip) = line.strip_prefix("> ") {
+        tip.to_string()
+    } else {
+        line.to_string()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Recherche dans l'aide
+// ---------------------------------------------------------------------------
+
+/// Ramène un caractère à sa forme de recherche : minuscule, sans accent.
+/// Un caractère donne toujours exactement un caractère, pour pouvoir
+/// retrouver la position d'origine et surligner le texte affiché.
+fn fold_char(c: char) -> char {
+    let c = c.to_lowercase().next().unwrap_or(c);
+    match c {
+        'à' | 'â' | 'ä' | 'á' | 'ã' | 'å' => 'a',
+        'ç' => 'c',
+        'é' | 'è' | 'ê' | 'ë' => 'e',
+        'î' | 'ï' | 'í' | 'ì' => 'i',
+        'ô' | 'ö' | 'ó' | 'ò' | 'õ' => 'o',
+        'ù' | 'û' | 'ü' | 'ú' => 'u',
+        'ÿ' => 'y',
+        'ñ' => 'n',
+        '’' | '‘' => '\'',
+        _ => c,
+    }
+}
+
+/// Texte ramené à sa forme de recherche (minuscules, sans accents).
+pub fn fold(s: &str) -> String {
+    s.chars().map(fold_char).collect()
+}
+
+/// Mots de la recherche, déjà ramenés à leur forme de recherche.
+pub fn query_terms(query: &str) -> Vec<String> {
+    fold(query)
+        .split(|c: char| c.is_whitespace() || c == ',' || c == ';')
+        .map(|t| t.trim_matches(|c: char| c == '«' || c == '»' || c == '"'))
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Positions (en octets, dans `text`) des passages qui correspondent à l'un des
+/// mots, triées et fusionnées quand elles se chevauchent.
+pub fn match_ranges(text: &str, terms: &[String]) -> Vec<std::ops::Range<usize>> {
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let folded: Vec<char> = chars.iter().map(|&(_, c)| fold_char(c)).collect();
+    let byte_at = |i: usize| chars.get(i).map_or(text.len(), |&(b, _)| b);
+    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+    for term in terms {
+        let t: Vec<char> = term.chars().collect();
+        if t.is_empty() || t.len() > folded.len() {
+            continue;
+        }
+        for i in 0..=folded.len() - t.len() {
+            if folded[i..i + t.len()] == t[..] {
+                ranges.push(byte_at(i)..byte_at(i + t.len()));
+            }
+        }
+    }
+    ranges.sort_by_key(|r| r.start);
+    let mut merged: Vec<std::ops::Range<usize>> = Vec::new();
+    for r in ranges {
+        match merged.last_mut() {
+            Some(last) if r.start <= last.end => last.end = last.end.max(r.end),
+            _ => merged.push(r),
+        }
+    }
+    merged
+}
+
+/// Un paragraphe (une ligne du texte) qui contient la recherche.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Passage {
+    /// Intertitre sous lequel se trouve le passage (vide s'il n'y en a pas).
+    pub section: &'static str,
+    /// La ligne telle qu'écrite dans le chapitre (avec « - », « # » ou « > »).
+    pub line: &'static str,
+}
+
+/// Un chapitre qui correspond à la recherche.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchHit {
+    pub chapter: usize,
+    /// Le titre du chapitre contient l'un des mots.
+    pub title_match: bool,
+    /// Les paragraphes qui contiennent l'un des mots, dans l'ordre du texte.
+    pub passages: Vec<Passage>,
+}
+
+/// Cherche dans tous les chapitres. Un chapitre est retenu s'il contient
+/// tous les mots de la recherche (dans son titre ou son texte, pas forcément
+/// dans la même phrase). Les chapitres gardent l'ordre du sommaire ; on ne
+/// garde que les paragraphes où apparaît au moins un des mots.
+/// Une recherche vide ne renvoie rien.
+pub fn search(query: &str) -> Vec<SearchHit> {
+    search_in(CHAPTERS, query)
+}
+
+pub fn search_in(chapters: &[Chapter], query: &str) -> Vec<SearchHit> {
+    let terms = query_terms(query);
+    if terms.is_empty() {
+        return Vec::new();
+    }
+    let mut hits = Vec::new();
+    for (i, c) in chapters.iter().enumerate() {
+        let all = fold(&format!("{}\n{}", c.title, c.body));
+        if !terms.iter().all(|t| all.contains(t.as_str())) {
+            continue;
+        }
+        let title_match = {
+            let t = fold(c.title);
+            terms.iter().any(|w| t.contains(w.as_str()))
+        };
+        let mut section = "";
+        let mut passages = Vec::new();
+        for line in c.body.lines() {
+            let line = line.trim_end();
+            if line.is_empty() {
+                continue;
+            }
+            if let Some(h) = line.strip_prefix("# ") {
+                section = h;
+            }
+            let f = fold(line);
+            if terms.iter().any(|w| f.contains(w.as_str())) {
+                passages.push(Passage { section, line });
+            }
+        }
+        hits.push(SearchHit {
+            chapter: i,
+            title_match,
+            passages,
+        });
+    }
+    hits
+}
+
+/// Texte avec les passages trouvés surlignés.
+pub fn highlighted(
+    ui: &egui::Ui,
+    text: &str,
+    terms: &[String],
+    base: egui::TextFormat,
+) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    let mut hl = base.clone();
+    hl.background = egui::Color32::from_rgb(0xF2, 0xC1, 0x2E);
+    hl.color = egui::Color32::BLACK;
+    let mut pos = 0;
+    for r in match_ranges(text, terms) {
+        job.append(&text[pos..r.start], 0.0, base.clone());
+        job.append(&text[r.clone()], 0.0, hl.clone());
+        pos = r.end;
+    }
+    job.append(&text[pos..], 0.0, base);
+    job.wrap.max_width = ui.available_width();
+    job
 }
 
 #[cfg(test)]
@@ -342,5 +538,87 @@ mod tests {
             assert!(c.title.starts_with(&format!("{}. ", i + 1)), "{}", c.title);
             assert!(c.body.trim().len() > 100, "{}", c.title);
         }
+    }
+    #[test]
+    fn search_ignores_case_and_accents() {
+        let a = search("VELOCITE");
+        let b = search("vélocité");
+        assert_eq!(a, b);
+        assert!(a
+            .iter()
+            .any(|h| CHAPTERS[h.chapter].title == "7. La molette de vélocité"));
+        let h = a.iter().find(|h| h.chapter == 6).unwrap();
+        assert!(h.title_match);
+        assert!(!h.passages.is_empty());
+    }
+
+    #[test]
+    fn empty_or_unknown_query_finds_nothing() {
+        assert!(search("").is_empty());
+        assert!(search("   ").is_empty());
+        assert!(search("zzqxw").is_empty());
+    }
+
+    #[test]
+    fn all_words_must_be_in_the_chapter() {
+        let one = search("swing");
+        let both = search("swing sp-1200");
+        assert!(!both.is_empty());
+        assert!(both.len() <= one.len());
+        for h in &both {
+            let all = fold(&format!(
+                "{}\n{}",
+                CHAPTERS[h.chapter].title, CHAPTERS[h.chapter].body
+            ));
+            assert!(all.contains("swing") && all.contains("sp-1200"));
+        }
+        // Les chapitres gardent l'ordre du sommaire.
+        assert!(one.windows(2).all(|w| w[0].chapter < w[1].chapter));
+    }
+
+    #[test]
+    fn passages_keep_their_section_heading() {
+        let hits = search("Note Repeat");
+        let h = hits.iter().find(|h| h.chapter == 4).expect("chapitre 5");
+        let p = h
+            .passages
+            .iter()
+            .find(|p| p.line.starts_with("Active"))
+            .unwrap();
+        assert_eq!(p.section, "Note Repeat");
+    }
+
+    #[test]
+    fn each_chapter_is_found_by_its_title() {
+        for (i, c) in CHAPTERS.iter().enumerate() {
+            let words = c.title.split_once(". ").unwrap().1;
+            let hits = search(words);
+            assert!(
+                hits.iter().any(|h| h.chapter == i && h.title_match),
+                "{}",
+                c.title
+            );
+        }
+    }
+
+    #[test]
+    fn match_ranges_point_at_the_accented_text() {
+        let text = "La Vélocité, c'est la vélocité.";
+        let r = match_ranges(text, &query_terms("velocite"));
+        assert_eq!(r.len(), 2);
+        assert_eq!(&text[r[0].clone()], "Vélocité");
+        assert_eq!(&text[r[1].clone()], "vélocité");
+        // Chevauchements fusionnés.
+        let r = match_ranges("tempo", &query_terms("temp empo"));
+        assert_eq!(r, vec![0..5]);
+        assert!(match_ranges("abc", &[]).is_empty());
+    }
+
+    #[test]
+    fn fold_keeps_one_char_per_char() {
+        for c in CHAPTERS {
+            assert_eq!(fold(c.body).chars().count(), c.body.chars().count());
+        }
+        assert_eq!(fold("Ça Évite L’ÉTÉ"), "ca evite l'ete");
     }
 }
