@@ -138,10 +138,29 @@ fn parse_release(json: &[u8]) -> Result<Release> {
     });
     Ok(Release {
         version: tag.trim_start_matches('v').to_owned(),
-        notes: v["body"].as_str().unwrap_or("").to_owned(),
+        notes: clean_notes(v["body"].as_str().unwrap_or("")),
         page: v["html_url"].as_str().unwrap_or("").to_owned(),
         zip_url,
     })
+}
+
+/// Notes générées par GitHub, rendues lisibles : sans titres Markdown, auteurs ni liens.
+fn clean_notes(body: &str) -> String {
+    body.lines()
+        .filter(|l| !l.contains("Full Changelog") && !l.trim().is_empty())
+        .map(|l| {
+            let l = l.trim_start_matches('#').trim();
+            if l.eq_ignore_ascii_case("What's Changed") {
+                return "Nouveautés :".to_owned();
+            }
+            let l = l.split(" by @").next().unwrap_or(l);
+            match l.strip_prefix("* ") {
+                Some(item) => format!("• {item}"),
+                None => l.to_owned(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn parse_version(v: &str) -> Vec<u64> {
@@ -280,5 +299,7 @@ mod tests {
         let r = parse_release(json).unwrap();
         assert_eq!(r.version, "0.1.4");
         assert_eq!(r.zip_url.as_deref(), Some("https://a/zip"));
+        let notes = clean_notes("## What's Changed\n* Molette by @HnaoAI in https://x/pull/7\n\n\n**Full Changelog**: https://x");
+        assert_eq!(notes, "Nouveautés :\n• Molette");
     }
 }

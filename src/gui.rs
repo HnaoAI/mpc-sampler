@@ -1029,6 +1029,10 @@ impl App {
                             }
                         });
                     });
+                    // Numéro de version en haut à droite
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                        self.version_ui(ui);
+                    });
                 });
             });
         ui.add_space(4.0);
@@ -2423,9 +2427,6 @@ impl eframe::App for App {
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(format!("{}   ·   Clic : coup   ·   Clic droit : accent   ·   Molette : vélocité   ·   Espace : lecture   ·   Pads : WXCV / QSDF / AZER / 1234", self.status));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    self.version_ui(ui);
-                });
             });
         });
         self.update_window(&ctx);
