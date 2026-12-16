@@ -26,7 +26,12 @@ Un kit de batterie acoustique est déjà chargé : chaque ligne du séquenceur e
 # Et ensuite
 - Mets tes propres sons : clique sur le nom d'une ligne puis « 📂 Charger un son » en bas, ou « Charger un kit (dossier) » pour tout un dossier.
 - Enregistre ton travail avec « 💾 Enregistrer le projet » (Cmd+S). De toute façon, l'app fait une sauvegarde automatique toutes les 30 secondes.
-- Une erreur ? Cmd+Z annule la dernière opération.",
+- Une erreur ? Cmd+Z annule la dernière opération.
+
+# Faire une boucle à partir d'un son
+- Charge un morceau ou un break sur un pad, puis regarde « Tempo du son » au-dessus de la forme d'onde.
+- « ⇥ Appliquer au projet » met le séquenceur au même tempo.
+- « ⟲ 1 mesure » ou « ⟲ 2 mesures » découpe une boucle exacte ; ajuste DÉBUT et FIN à la souris si besoin (chapitre 8).",
     },
     Chapter {
         title: "2. L'écran et le transport",
@@ -34,10 +39,10 @@ Un kit de batterie acoustique est déjà chargé : chaque ligne du séquenceur e
 Il affiche la séquence en cours, la mesure et le temps qui jouent, le tempo, le swing et l'état (STOP, PLAY, REC, PAUSE).
 
 # Les touches de transport (sous la grille)
-- REC : arme l'enregistrement. Pendant la lecture, les pads que tu joues s'inscrivent dans la séquence.
-- STOP : arrête et revient au début.
-- PLAY : lance la lecture (raccourci : Espace).
-- PAUSE : fige la lecture ; PLAY ou Espace repart au même endroit.
+- REC : arme l'enregistrement (la touche s'allume, l'écran affiche REC). Tu peux l'armer avant ou pendant la lecture : tant qu'elle joue, les pads que tu frappes s'inscrivent dans la séquence. Un second clic désarme.
+- STOP : arrête et revient au début de la séquence (ou du morceau en mode Song).
+- PLAY : lance la lecture. Espace fait lecture / arrêt.
+- PAUSE : fige la lecture à l'endroit où elle est ; PAUSE, PLAY ou Espace repart au même endroit.
 
 # Tempo et Swing
 - Tempo : en BPM. Glisse sur la valeur ou double-clique pour la taper.
@@ -134,19 +139,25 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 - « ↺ Son entier » remet les marqueurs aux extrémités.
 
 # Tempo du son (BPM)
-- Au-dessus de la forme d'onde, la ligne « Tempo du son » affiche le tempo du sample du pad sélectionné (la zone entre DÉBUT et FIN), calculé à partir de ses coups, et sa fiabilité (élevée, moyenne, faible). Ce n'est pas le tempo du projet, qui reste en haut de la fenêtre.
+- Au-dessus de la forme d'onde, la ligne « Tempo du son » affiche le tempo du sample du pad sélectionné (la zone entre DÉBUT et FIN), calculé à partir de ses coups, et sa fiabilité (élevée, moyenne, faible). Ce n'est pas le tempo du projet, qui reste en haut de la fenêtre. Il est recalculé dès que tu lâches un marqueur.
 - Si la zone dure un nombre exact de temps (« boucle de 8 temps (2 mesures) »), c'est une boucle et son tempo est exact.
 - Il arrive que le tempo trouvé soit le double ou la moitié du vrai (boucle très lente, rythme « half-time ») : « ×2 » et « ÷2 » corrigent.
-- « ⇥ Appliquer au projet » règle le tempo du projet sur celui du son. Cmd + Z annule. Ensuite, le bouton affiche « ✓ Déjà le tempo du projet » : les deux tempos sont égaux.
+- « ⇥ Appliquer au projet » règle le tempo du projet sur celui du son (le bouton montre l'ancien et le nouveau tempo). Une fois fait, il affiche « ✓ Déjà le tempo du projet » : les deux tempos sont égaux. Cmd + Z annule.
 - Si le sample a été fait au tempo du projet (export de l'app, enregistrement du son du Mac pendant la lecture), il est normal de retrouver le même chiffre.
-- Sur un son sans rythme (nappe tenue, coup isolé, voix), l'app affiche « introuvable » plutôt que d'inventer un tempo. Dans ce cas, « Boucle auto » se cale sur le tempo du projet, et l'indique.
-- Le tempo apparaît depuis la version 0.1.10 (numéro en haut à droite).
+- Sur un son sans rythme (nappe tenue, coup isolé, voix) ou une zone trop courte, l'app affiche « introuvable » plutôt que d'inventer un tempo : il faut au moins quatre coups réguliers. « Boucle auto » se cale alors sur le tempo du projet, et l'indique.
+- Le tempo du son apparaît depuis la version 0.1.10 (numéro en haut à droite).
 
 # Boucle auto (1 ou 2 mesures)
-- Sous le tempo du son, « ⟲ 1 mesure » et « ⟲ 2 mesures » règlent DÉBUT et FIN sur une boucle exacte et cochent « Boucle ». Une mesure à 4 temps dure 240 ÷ BPM secondes (2,61 s à 92 BPM).
-- « calée sur » : la boucle part du marqueur DÉBUT, ou du premier coup qui suit (le silence du début est sauté).
-- Le calcul prend le tempo du son (avec ×2 / ÷2 si tu les as utilisés), ou celui du projet si le son n'a pas de tempo net.
-- Pour une autre boucle plus loin dans le son, place d'abord DÉBUT à l'endroit voulu. Si le son est trop court, le bouton est grisé et son info-bulle dit combien de mesures il reste. Cmd + Z annule.
+- Sous le tempo du son, « ⟲ 1 mesure » et « ⟲ 2 mesures » règlent DÉBUT et FIN sur une boucle exacte, cochent « Boucle » et zooment sur la zone. Une mesure à 4 temps dure 240 ÷ BPM secondes (2,61 s à 92 BPM).
+- « calée sur » : « début de la zone » fait partir la boucle du marqueur DÉBUT ; « premier coup » la fait partir du premier coup qui suit (le silence du début est sauté).
+- Le calcul prend le tempo du son (avec ×2 / ÷2 si tu les as utilisés), ou celui du projet si le son n'a pas de tempo net. Le tempo utilisé est rappelé en bout de ligne.
+- Pour une autre boucle plus loin dans le son, place d'abord DÉBUT à l'endroit voulu.
+- Bouton grisé : son info-bulle dit pourquoi (son trop court, avec le nombre de mesures disponibles, ou aucun coup après DÉBUT).
+
+# Régler la boucle à la main
+- La boucle auto n'est qu'un point de départ : glisse DÉBUT (vert) et FIN (rouge) sur la forme d'onde pour la recaler. Zoome (« Début », « Fin ») pour placer chaque marqueur au plus près du coup.
+- « ▶ Écouter » fait tourner la boucle pour vérifier qu'elle s'enchaîne sans à-coup (STOP l'arrête) ; le tempo du son est recalculé sur la nouvelle zone.
+- Cmd + Z annule la boucle auto comme chaque déplacement de marqueur.
 
 # Zoomer pour découper précisément
 - Pince le trackpad ou fais Cmd + molette sur la forme d'onde : le zoom se fait autour du pointeur, jusqu'à voir chaque échantillon.
