@@ -26,6 +26,7 @@ use crate::dsp::ColourParams;
 use crate::engine::{Command, Controller, Engine, FxParams, PadParams, RepeatHit};
 use crate::formats::{self, ExportFormat};
 use crate::fx::{DelayDivision, FilterType};
+use crate::help;
 use crate::machine::Machine;
 use crate::midi::{self, MidiInputs, MidiOut};
 use crate::recorder::{self, Recording};
@@ -319,6 +320,9 @@ pub struct App {
     recovery: Option<PathBuf>,
     /// Zoom de la forme d'onde : partie visible du son (pad, longueur, début, largeur).
     wave_view: WaveView,
+    /// Fenêtre « Aide » ouverte, et chapitre affiché.
+    help_open: bool,
+    help_chapter: usize,
 }
 
 /// Cherche un dossier d'exemples : à côté du dossier courant (développement) ou dans
@@ -436,6 +440,8 @@ impl App {
             last_autosave: Instant::now(),
             recovery: set_aside_previous_session(),
             wave_view: WaveView::default(),
+            help_open: false,
+            help_chapter: 0,
         };
         // Au démarrage de l'app Mac, on regarde s'il existe une nouvelle version.
         if update::current_bundle().is_some()
@@ -1183,9 +1189,20 @@ impl App {
                             }
                         });
                     });
-                    // Numéro de version en haut à droite
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                        self.version_ui(ui);
+                    // Numéro de version en haut à droite, et le bouton Aide juste en dessous.
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(ui.available_width(), 22.0),
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| self.version_ui(ui),
+                        );
+                        if ui
+                            .button("❓ Aide")
+                            .on_hover_text("Le mode d'emploi du sampler")
+                            .clicked()
+                        {
+                            self.help_open = !self.help_open;
+                        }
                     });
                 });
             });
@@ -2802,6 +2819,63 @@ impl App {
         ui.strong(format!("Version {}", update::VERSION));
     }
 
+    /// Fenêtre « Aide » : les chapitres à gauche, le texte à droite.
+    fn help_window(&mut self, ctx: &egui::Context) {
+        if !self.help_open {
+            return;
+        }
+        let mut open = true;
+        let chapter = &mut self.help_chapter;
+        egui::Window::new("❓ Aide")
+            .open(&mut open)
+            .collapsible(false)
+            .default_size([820.0, 560.0])
+            .min_size([600.0, 360.0])
+            .show(ctx, |ui| {
+                ui.horizontal_top(|ui| {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(250.0, ui.available_height()),
+                        egui::Layout::top_down_justified(egui::Align::Min),
+                        |ui| {
+                            egui::ScrollArea::vertical()
+                                .id_salt("help-toc")
+                                .show(ui, |ui| {
+                                    for (i, c) in help::CHAPTERS.iter().enumerate() {
+                                        if ui.selectable_label(*chapter == i, c.title).clicked() {
+                                            *chapter = i;
+                                        }
+                                    }
+                                });
+                        },
+                    );
+                    ui.separator();
+                    ui.vertical(|ui| {
+                        let c = &help::CHAPTERS[(*chapter).min(help::CHAPTERS.len() - 1)];
+                        ui.heading(c.title);
+                        ui.add_space(4.0);
+                        egui::ScrollArea::vertical()
+                            .id_salt(("help-body", *chapter))
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                help::show_body(ui, c.body);
+                                ui.add_space(8.0);
+                                ui.horizontal(|ui| {
+                                    if *chapter > 0 && ui.button("← Précédent").clicked() {
+                                        *chapter -= 1;
+                                    }
+                                    if *chapter + 1 < help::CHAPTERS.len()
+                                        && ui.button("Suivant →").clicked()
+                                    {
+                                        *chapter += 1;
+                                    }
+                                });
+                            });
+                    });
+                });
+            });
+        self.help_open = open;
+    }
+
     /// Fenêtre « Nouvelle version disponible ».
     fn update_window(&mut self, ctx: &egui::Context) {
         let state = self.updater.state();
@@ -3010,6 +3084,7 @@ impl eframe::App for App {
             });
         });
         self.update_window(&ctx);
+        self.help_window(&ctx);
         egui::Panel::bottom("editor")
             .resizable(true)
             .default_size(370.0)
