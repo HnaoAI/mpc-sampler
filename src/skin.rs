@@ -441,7 +441,11 @@ pub fn velocity_knob(
         let v = (v as f32).clamp(1.0, 127.0);
         let a = angle_of(v);
         let major = (v as u32) % 32 == 0 || v == 1.0 || v == 127.0;
-        let (inner, outer) = if major { (r + 3.0, r + 9.0) } else { (r + 3.0, r + 6.0) };
+        let (inner, outer) = if major {
+            (r + 3.0, r + 9.0)
+        } else {
+            (r + 3.0, r + 6.0)
+        };
         painter.line_segment(
             [at(a, inner), at(a, outer)],
             Stroke::new(if major { 1.6 } else { 1.0 }, p.text_dim),
@@ -453,11 +457,18 @@ pub fn velocity_knob(
     let pts: Vec<egui::Pos2> = (0..=steps)
         .map(|i| at(a0 + (angle_of(v) - a0) * i as f32 / steps as f32, r + 1.0))
         .collect();
-    painter.add(egui::Shape::line(pts, Stroke::new(3.0, Color32::from_rgb(235, 120, 30))));
+    painter.add(egui::Shape::line(
+        pts,
+        Stroke::new(3.0, Color32::from_rgb(235, 120, 30)),
+    ));
     // Bouton
     let hot = resp.hovered() || resp.dragged();
     painter.circle_filled(center, r - 2.0, if hot { p.key_top } else { p.key_bottom });
-    painter.circle_stroke(center, r - 2.0, Stroke::new(1.0, Color32::from_black_alpha(90)));
+    painter.circle_stroke(
+        center,
+        r - 2.0,
+        Stroke::new(1.0, Color32::from_black_alpha(90)),
+    );
     painter.line_segment(
         [at(angle_of(v), 8.0), at(angle_of(v), r - 5.0)],
         Stroke::new(3.0, p.key_icon),

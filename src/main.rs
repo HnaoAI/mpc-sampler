@@ -13,7 +13,7 @@ use mpc_sampler::machine::Machine;
 use mpc_sampler::sample::{self, Sample};
 use mpc_sampler::sequencer::{Pattern, NUM_PADS};
 use mpc_sampler::synth;
-use mpc_sampler::tempo;
+use mpc_sampler::{stretch, tempo};
 
 #[derive(Parser)]
 #[command(
@@ -56,6 +56,17 @@ enum Cmd {
     Bpm {
         #[arg(required = true)]
         files: Vec<PathBuf>,
+    },
+    /// Change le tempo d'un son sans changer sa hauteur (étirement temporel) et l'écrit en WAV.
+    Etirer {
+        input: PathBuf,
+        output: PathBuf,
+        /// Tempo voulu (BPM).
+        #[arg(long)]
+        vers: f32,
+        /// Tempo du son ; détecté automatiquement s'il est absent.
+        #[arg(long)]
+        depuis: Option<f32>,
     },
     /// Sépare un morceau en 4 stems (voix, batterie, basse, autres) avec HT-Demucs.
     /// Le modèle (~200 Mo) est téléchargé au premier usage.
@@ -197,6 +208,37 @@ fn main() -> Result<()> {
                     None => println!("{} : pas de tempo net", f.display()),
                 }
             }
+        }
+        Cmd::Etirer {
+            input,
+            output,
+            vers,
+            depuis,
+        } => {
+            let (mono, sr) = sample::read_audio_mono(&input)?;
+            let from = match depuis {
+                Some(b) => b,
+                None => match tempo::estimate_bpm(&mono, sr) {
+                    Some(t) => t.bpm,
+                    None => bail!(
+                        "pas de tempo net dans {} : précisez --depuis",
+                        input.display()
+                    ),
+                },
+            };
+            let ratio = stretch::ratio_for(from, vers);
+            if !stretch::ratio_ok(ratio) {
+                bail!("de {from:.1} à {vers:.1} BPM : hors limites (moitié ou double au plus)");
+            }
+            let t0 = std::time::Instant::now();
+            let out = stretch::stretch(&mono, sr, ratio);
+            sample::write_wav_mono(&output, &out, sr)?;
+            println!(
+                "Écrit {} : {from:.1} → {vers:.1} BPM (durée ×{ratio:.3}, qualité {}, {:.2} s de calcul)",
+                output.display(),
+                stretch::quality(ratio),
+                t0.elapsed().as_secs_f32()
+            );
         }
         #[cfg(feature = "stems")]
         Cmd::Stems { input, out } => {
