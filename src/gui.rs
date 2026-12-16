@@ -1771,8 +1771,14 @@ impl App {
             ui.label(egui::RichText::new("Tempo du son").strong());
             let Some(est) = *est else {
                 ui.label(
+                    egui::RichText::new("introuvable")
+                        .strong()
+                        .color(Color32::from_rgb(230, 120, 100)),
+                );
+                ui.label(
                     egui::RichText::new(
-                        "pas de rythme net (son sans rythme, coup isolé ou zone trop courte)",
+                        "· aucun rythme net entre DÉBUT et FIN (son tenu, coup isolé ou zone trop \
+                         courte). Le tempo du projet n'est pas modifié.",
                     )
                     .weak(),
                 )
@@ -1830,7 +1836,7 @@ impl App {
             let target = ((bpm * 100.0).round() / 100.0).clamp(30.0, 300.0);
             let applied = (self.bpm - target).abs() < 0.005;
             let label = if applied {
-                "✓ Tempo du projet".to_string()
+                "✓ Déjà le tempo du projet".to_string()
             } else {
                 format!("⇥ Appliquer au projet ({:.1} → {target:.2})", self.bpm)
             };
@@ -1854,7 +1860,7 @@ impl App {
         let pad = self.selected;
         let (bpm, source) = match sound_bpm {
             Some(b) => (b, "tempo du son"),
-            None => (self.bpm, "tempo du projet"),
+            None => (self.bpm, "tempo du projet : le son n'en a pas"),
         };
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Boucle auto").strong());
