@@ -66,6 +66,7 @@ Il affiche la séquence en cours, la mesure et le temps qui jouent, le tempo, le
 # Au début de chaque ligne
 - M (Mute) : coupe le son de cette piste dans le séquenceur. Le pad reste jouable au clavier.
 - S (Solo) : n'entend que cette piste. Tu peux mettre plusieurs pistes en solo.
+- Le petit bouton rond (volume) : règle le volume de la piste, de silence (tout à gauche) à +6 dB. Glisse vers le haut ou la droite pour monter, vers le bas ou la gauche pour baisser, ou utilise la molette (1 dB par cran). Maj en glissant : réglage fin. Double-clic : retour à 0 dB. Passe la souris dessus pour lire la valeur. L'arc devient rouge au-dessus de 0 dB et gris quand la piste est coupée. C'est le même réglage que « Volume » dans l'onglet « 🎚 Filtre & mix ».
 - Le numéro : joue le pad.
 - Le nom : sélectionne le pad pour le régler dans l'éditeur du bas.
 
@@ -194,7 +195,7 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
     Chapter {
         title: "9. Filtre & mix, Égaliseur, Effets",
         body: "# Onglet « 🎚 Filtre & mix » (pour le pad sélectionné)
-- Volume, Panoramique (gauche / droite).
+- Volume (aussi réglable avec le petit bouton rond au début de la ligne, dans la grille), Panoramique (gauche / droite).
 - Accord : de −24 à +24 demi-tons. Sur la SP-1200, le son change de hauteur à la manière de la machine (avec son grain).
 - Fondu d'entrée : le son monte en douceur depuis le silence (de « aucun » à 5 s).
 - Fondu de sortie (fade out) : le son s'éteint en douceur avant la fin de sa zone DÉBUT–FIN. Pour un son en boucle, c'est la durée d'extinction quand tu appuies sur STOP. Le bouton « 0 » enlève le fondu.

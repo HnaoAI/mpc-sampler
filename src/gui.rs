@@ -314,6 +314,8 @@ pub struct App {
     mouse_repeat: Option<usize>,
     wheel_acc: f32,
     knob_wheel_acc: f32,
+    /// Molette des boutons de volume de piste.
+    vol_wheel_acc: f32,
     /// Note réglée par la molette de vélocité : (séquence, pad, début, fin de la case).
     vel_target: Option<(usize, usize, u32, u32)>,
     /// Décalage horizontal à appliquer à la grille (suivi de la tête de lecture).
@@ -494,6 +496,7 @@ impl App {
             mouse_repeat: None,
             wheel_acc: 0.0,
             knob_wheel_acc: 0.0,
+            vol_wheel_acc: 0.0,
             vel_target: None,
             grid_scroll: None,
             midi_out,
@@ -2818,6 +2821,24 @@ impl App {
                         self.pads[pad].solo = !solo;
                         self.push_mutes();
                     }
+                    let mut gain = self.pads[pad].params.volume;
+                    let dimmed = self.silenced(pad);
+                    let (vr, changed) = skin::track_volume_knob(
+                        ui,
+                        self.skin,
+                        Vec2::new(24.0, row_h - 2.0),
+                        &mut gain,
+                        dimmed,
+                        &mut self.vol_wheel_acc,
+                    );
+                    vr.on_hover_text(format!(
+                        "Volume : {}\nGlisser ou molette · double-clic = 0 dB",
+                        skin::track_vol_label(gain)
+                    ));
+                    if changed {
+                        self.pads[pad].params.volume = gain.clamp(0.0, 2.0);
+                        self.apply_params(pad);
+                    }
                     let lit = self.flash[pad].is_some_and(|t| t.elapsed().as_millis() < 120);
                     let fill = if lit {
                         Color32::from_rgb(255, 150, 40)
@@ -2851,7 +2872,7 @@ impl App {
                     };
                     let resp = ui
                         .add_sized(
-                            [150.0, row_h - 2.0],
+                            [123.0, row_h - 2.0],
                             egui::Button::new(name)
                                 .truncate()
                                 .selected(self.selected == pad),
