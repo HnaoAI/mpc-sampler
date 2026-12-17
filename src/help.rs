@@ -27,6 +27,7 @@ Un kit de batterie acoustique est déjà chargé : chaque ligne du séquenceur e
 - Mets tes propres sons : clique sur le nom d'une ligne puis « 📂 Charger un son » en bas, ou « Charger un kit (dossier) » pour tout un dossier.
 - Enregistre ton travail avec « 💾 Enregistrer le projet » (Cmd+S). De toute façon, l'app fait une sauvegarde automatique toutes les 30 secondes.
 - Une erreur ? Cmd+Z annule la dernière opération.
+- Pour partir d'une page blanche (sans les sons et la boucle de démo) : « 🗋 Nouveau projet », en haut à gauche (chapitre 12).
 
 # Trouver une réponse dans l'aide
 - Tape un mot dans « 🔍 Rechercher dans l'aide », en haut à gauche de cette fenêtre (Cmd+F quand l'aide est ouverte) : seuls les chapitres qui en parlent restent dans le sommaire, et les passages trouvés s'affichent, surlignés.
@@ -244,6 +245,7 @@ Le choix de machine et la case Couleur sont gardés d'un lancement à l'autre.",
     Chapter {
         title: "12. Projets, sauvegarde et export",
         body: "# Projets
+- « 🗋 Nouveau projet » : repart de zéro en un clic. La lecture s'arrête, toutes les séquences et le song sont effacés (il reste une « Séquence 1 » vide d'une mesure), tous les pads sont vidés (les sons de démo aussi) et le tempo, le swing et les effets reviennent à leurs valeurs de départ (92 BPM, swing 58 %). La machine, la case Couleur et le skin ne changent pas. Pense à enregistrer avant si tu veux garder ton travail. Cmd+Z remet tout comme avant.
 - « 💾 Enregistrer le projet » (Cmd+S) : enregistre séquences, song, sons et réglages dans un fichier .mpcproj. Les sons enregistrés ou découpés sont copiés dans un dossier à côté.
 - « Enregistrer sous… » : une copie sous un autre nom.
 - « 📁 Ouvrir un projet » : reprend un projet enregistré.
@@ -570,6 +572,14 @@ mod tests {
         let h = a.iter().find(|h| h.chapter == 6).unwrap();
         assert!(h.title_match);
         assert!(!h.passages.is_empty());
+    }
+
+    #[test]
+    fn new_project_is_documented() {
+        let hits = search("nouveau projet");
+        assert!(hits
+            .iter()
+            .any(|h| h.chapter == 11 && !h.passages.is_empty()));
     }
 
     #[test]
