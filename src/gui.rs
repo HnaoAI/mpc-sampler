@@ -2493,6 +2493,21 @@ impl App {
                     }
                 });
                 ui.end_row();
+                fade_row(
+                    ui,
+                    "Fondu d'entrée",
+                    &mut p.fade_in_ms,
+                    "Le son monte en douceur depuis le silence au lieu de démarrer d'un coup.",
+                );
+                ui.end_row();
+                fade_row(
+                    ui,
+                    "Fondu de sortie",
+                    &mut p.fade_out_ms,
+                    "Le son s'éteint en douceur avant la fin de sa zone (DÉBUT–FIN). \
+                     Pour un son en boucle, il s'éteint ainsi quand vous appuyez sur STOP.",
+                );
+                ui.end_row();
                 ui.label("Filtre");
                 ui.horizontal(|ui| {
                     for f in FilterType::ALL {
@@ -3995,4 +4010,29 @@ mod tests {
             other.pads[1].source.as_ref().unwrap()
         ));
     }
+}
+
+/// Ligne « Fondu … » de l'onglet de mixage : curseur logarithmique 0–5 s et bouton « 0 ».
+fn fade_row(ui: &mut egui::Ui, label: &str, ms: &mut f32, hover: &str) {
+    ui.label(label);
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::Slider::new(ms, 0.0..=crate::engine::FADE_MAX_MS)
+                .logarithmic(true)
+                .smallest_positive(1.0)
+                .custom_formatter(|v, _| {
+                    if v < 0.5 {
+                        "aucun".into()
+                    } else if v < 1000.0 {
+                        format!("{v:.0} ms")
+                    } else {
+                        format!("{:.2} s", v / 1000.0)
+                    }
+                }),
+        )
+        .on_hover_text(hover);
+        if ui.small_button("0").on_hover_text("Pas de fondu").clicked() {
+            *ms = 0.0;
+        }
+    });
 }

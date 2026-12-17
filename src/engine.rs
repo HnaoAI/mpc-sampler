@@ -17,6 +17,13 @@ use crate::sequencer::{
 /// Polyphonie de la MPC60 (machine par défaut).
 pub const MAX_VOICES: usize = 16;
 
+/// Fondu le plus long proposé, en millisecondes.
+pub const FADE_MAX_MS: f32 = 5_000.0;
+
+/// Durée du mini-fondu qui éteint une voix coupée (vol de voix, son en boucle relancé, STOP)
+/// pour éviter le clic.
+const CHOKE_MS: u32 = 5;
+
 /// Réglages de mixage d'un pad.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -35,6 +42,11 @@ pub struct PadParams {
     /// Accord en demi-tons (-24 à +24). Comme sur les machines d'origine, le son est relu plus
     /// vite ou plus lentement : il change aussi de durée.
     pub tune: f32,
+    /// Fondu d'entrée en millisecondes (0 = attaque d'origine).
+    pub fade_in_ms: f32,
+    /// Fondu de sortie en millisecondes : le son s'éteint en douceur avant la fin de sa zone
+    /// (et, pour un son en boucle, après STOP). 0 = coupure d'origine.
+    pub fade_out_ms: f32,
 }
 
 impl Default for PadParams {
@@ -48,6 +60,8 @@ impl Default for PadParams {
             reverb_send: 0.0,
             delay_send: 0.0,
             tune: 0.0,
+            fade_in_ms: 0.0,
+            fade_out_ms: 0.0,
         }
     }
 }
@@ -155,6 +169,29 @@ struct Voice {
     step: f64,
     gain: f32,
     age: u64,
+    /// Images de sortie déjà jouées (pour le fondu d'entrée).
+    played: u32,
+    /// Extinction en cours : (images restantes, durée totale).
+    release: Option<(u32, u32)>,
+}
+
+impl Voice {
+    fn releasing(&self) -> bool {
+        self.release.is_some()
+    }
+
+    /// Lance l'extinction de la voix sur `frames` images (garde la plus courte si déjà lancée).
+    fn release(&mut self, frames: u32) {
+        let frames = frames.max(1);
+        match self.release {
+            Some((left, _)) if left <= frames => {}
+            _ => self.release = Some((frames, frames)),
+        }
+    }
+}
+
+fn ms_to_frames(ms: f32, sample_rate: u32) -> u32 {
+    (ms.clamp(0.0, FADE_MAX_MS) * sample_rate as f32 / 1000.0) as u32
 }
 
 /// Rapport de vitesse de lecture pour un accord en demi-tons.
@@ -212,7 +249,7 @@ impl Engine {
             rx: Vec::new(),
             pads: Default::default(),
             // Capacité de la machine la plus polyphonique : pas d'allocation dans le thread audio.
-            voices: Vec::with_capacity(Machine::Mpc3000.voices()),
+            voices: Vec::with_capacity(2 * Machine::Mpc3000.voices()),
             voice_counter: 0,
             sections: vec![Sequence::empty(1)],
             section_events: vec![Vec::new()],
@@ -392,7 +429,12 @@ impl Engine {
         self.playing = false;
         self.paused = false;
         self.section = 0;
-        self.voices.retain(|v| !v.sample.looping);
+        // Les sons en boucle s'éteignent avec leur fondu de sortie (au moins un mini-fondu).
+        let choke = ms_to_frames(CHOKE_MS as f32, self.sample_rate);
+        for v in self.voices.iter_mut().filter(|v| v.sample.looping) {
+            let fade = ms_to_frames(self.pad_params[v.pad].fade_out_ms, self.sample_rate);
+            v.release(fade.max(choke));
+        }
         self.tick = 0;
         self.tick_frac = 0.0;
         self.tick_pending = true;
@@ -424,15 +466,33 @@ impl Engine {
             sample,
             gain,
             age: self.voice_counter,
+            played: 0,
+            release: None,
         };
+        let choke = ms_to_frames(CHOKE_MS as f32, self.sample_rate);
         if voice.sample.looping {
-            // Un son en boucle ne se superpose pas à lui-même : le nouveau coup remplace l'ancien.
-            self.voices.retain(|v| v.pad != pad);
+            // Un son en boucle ne se superpose pas à lui-même : le nouveau coup remplace l'ancien
+            // (qui s'éteint en quelques millisecondes, sans clic).
+            for v in self.voices.iter_mut().filter(|v| v.pad == pad) {
+                v.release(choke);
+            }
         }
-        if self.voices.len() < self.machine.voices() {
+        let max = self.machine.voices();
+        if self.voices.iter().filter(|v| !v.releasing()).count() >= max {
+            // Vol de voix : la plus ancienne s'éteint en quelques millisecondes.
+            if let Some(oldest) = self
+                .voices
+                .iter_mut()
+                .filter(|v| !v.releasing())
+                .min_by_key(|v| v.age)
+            {
+                oldest.release(choke);
+            }
+        }
+        if self.voices.len() < 2 * max {
             self.voices.push(voice);
         } else if let Some(oldest) = self.voices.iter_mut().min_by_key(|v| v.age) {
-            *oldest = voice; // vol de voix : on remplace la plus ancienne
+            *oldest = voice; // trop de voix en extinction : on remplace la plus ancienne
         }
     }
 
@@ -568,6 +628,21 @@ impl Engine {
                     };
                     from_start.min(to_end).min(1.0)
                 };
+                // Fondus réglés sur le pad, comptés en temps de sortie (l'accord n'y change rien).
+                let pp = &self.pad_params[v.pad];
+                let fade_in = ms_to_frames(pp.fade_in_ms, self.sample_rate);
+                let fade_out = ms_to_frames(pp.fade_out_ms, self.sample_rate);
+                let mut env = env;
+                if fade_in > 0 && v.played < fade_in {
+                    env *= v.played as f32 / fade_in as f32;
+                }
+                if fade_out > 0 && !s.looping {
+                    let left = (s.end - v.pos) as f64 / v.step;
+                    env *= ((left / fade_out as f64) as f32).min(1.0);
+                }
+                if let Some((left, total)) = v.release {
+                    env *= left as f32 / total as f32;
+                }
                 let x = if !interpolate || v.frac == 0.0 {
                     // SP-1200 : on relit l'échantillon tel quel (« drop-sample »), d'où le grain
                     // et le repliement quand le son est accordé.
@@ -585,6 +660,10 @@ impl Engine {
                     s.data[v.pos] * (1.0 - t) + next * t
                 };
                 bus[v.pad] += x * v.gain * env;
+                v.played = v.played.saturating_add(1);
+                if let Some((left, _)) = v.release.as_mut() {
+                    *left = left.saturating_sub(1);
+                }
                 v.frac += v.step;
                 let whole = v.frac.floor();
                 v.frac -= whole;
@@ -594,7 +673,8 @@ impl Engine {
                     v.pos = s.start + (v.pos - s.start) % len;
                 }
             }
-            self.voices.retain(|v| v.pos < v.sample.end);
+            self.voices
+                .retain(|v| v.pos < v.sample.end && v.release.is_none_or(|(l, _)| l > 0));
             let (mut l, mut r, mut rev_in, mut del_in) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
             for (pad, &x) in bus.iter().enumerate() {
                 let p = &self.pad_params[pad];
@@ -802,11 +882,13 @@ mod tests {
         e.process(&mut out, 1);
         let idx: Vec<i32> = out.iter().map(|x| (x * 20.0).round() as i32).collect();
         assert_eq!(idx, vec![2, 3, 4, 2, 3, 4, 2, 3]);
-        // Un nouveau coup remplace la boucle en cours au lieu de s'y ajouter.
+        // Un nouveau coup remplace la boucle en cours au lieu de s'y ajouter
+        // (l'ancienne s'éteint en 5 ms).
         e.trigger(0, 127);
-        assert_eq!(e.voices.len(), 1);
-        // L'arrêt du transport coupe les boucles.
+        assert_eq!(e.voices.iter().filter(|v| !v.releasing()).count(), 1);
+        // L'arrêt du transport coupe les boucles, après un mini-fondu.
         e.stop();
+        e.process(&mut out, 1);
         assert!(e.voices.is_empty());
     }
 
@@ -1006,6 +1088,78 @@ mod tests {
         assert_eq!(midi.pop().ok(), Some((3, 99)));
     }
 
+    fn params_with(fade_in_ms: f32, fade_out_ms: f32) -> PadParams {
+        PadParams {
+            fade_in_ms,
+            fade_out_ms,
+            ..PadParams::default()
+        }
+    }
+
+    /// Joue un son constant de 1 s à 1000 Hz et renvoie le canal gauche.
+    fn render_flat(e: &mut Engine, frames: usize) -> Vec<f32> {
+        let mut out = vec![0.0f32; frames * 2];
+        e.process(&mut out, 2);
+        out.chunks(2).map(|f| f[0]).collect()
+    }
+
+    #[test]
+    fn fade_out_softens_the_end_of_the_sound() {
+        let mut e = Engine::new(1000);
+        e.set_sample(0, Arc::new(Sample::new("plat", vec![0.5; 1000])));
+        e.pad_params[0] = params_with(0.0, 200.0);
+        e.trigger(0, 127);
+        let y = render_flat(&mut e, 1000);
+        // Plein niveau avant le fondu, moitié au milieu, presque rien à la fin.
+        assert!(y[700] > 0.9 * y[100]);
+        assert!((y[900] / y[100] - 0.5).abs() < 0.05, "{}", y[900] / y[100]);
+        assert!(y[998] < 0.02 * y[100]);
+    }
+
+    #[test]
+    fn fade_in_starts_from_silence() {
+        let mut e = Engine::new(1000);
+        e.set_sample(0, Arc::new(Sample::new("plat", vec![0.5; 1000])));
+        e.pad_params[0] = params_with(100.0, 0.0);
+        e.trigger(0, 127);
+        let y = render_flat(&mut e, 500);
+        assert!(y[0].abs() < 1e-6);
+        assert!((y[50] / y[300] - 0.5).abs() < 0.05);
+        assert!((y[150] / y[300] - 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn stop_fades_out_a_looping_sound() {
+        let mut e = Engine::new(1000);
+        let mut s = Sample::new("boucle", vec![0.5; 1000]);
+        s.looping = true;
+        e.set_sample(0, Arc::new(s));
+        e.pad_params[0] = params_with(0.0, 100.0);
+        e.trigger(0, 127);
+        let before = render_flat(&mut e, 10)[5];
+        e.stop();
+        let y = render_flat(&mut e, 200);
+        assert!((y[50] / before - 0.5).abs() < 0.05);
+        assert!(e.voices.is_empty());
+    }
+
+    #[test]
+    fn stolen_voice_does_not_click() {
+        let mut e = Engine::new(1000);
+        e.set_machine(Machine::Sp1200);
+        e.set_sample(0, Arc::new(Sample::new("plat", vec![0.1; 1000])));
+        for _ in 0..8 {
+            e.trigger(0, 127);
+        }
+        let full = render_flat(&mut e, 10)[5];
+        e.set_sample(1, Arc::new(Sample::new("vide", vec![0.0; 1000])));
+        e.trigger(1, 127); // vole une voix du pad 0
+        let y = render_flat(&mut e, 10);
+        // La voix volée s'éteint en 5 ms : pas de chute d'un huitième d'un coup.
+        assert!(full - y[0] < full / 8.0 * 0.5, "{} -> {}", full, y[0]);
+        assert!((y[9] - full * 7.0 / 8.0).abs() < 1e-3);
+    }
+
     #[test]
     fn polyphony_is_capped() {
         let mut e = Engine::new(9600);
@@ -1013,7 +1167,11 @@ mod tests {
         for _ in 0..40 {
             e.trigger(0, 100);
         }
-        assert_eq!(e.voices.len(), MAX_VOICES);
+        assert_eq!(
+            e.voices.iter().filter(|v| !v.releasing()).count(),
+            MAX_VOICES
+        );
+        assert!(e.voices.len() <= 2 * MAX_VOICES);
     }
 
     #[test]
@@ -1025,7 +1183,8 @@ mod tests {
             for _ in 0..40 {
                 e.trigger(0, 100);
             }
-            assert_eq!(e.voices.len(), n, "{m:?}");
+            let active = e.voices.iter().filter(|v| !v.releasing()).count();
+            assert_eq!(active, n, "{m:?}");
         }
     }
 
