@@ -215,6 +215,7 @@ fn compute_peaks(data: &[f32]) -> Vec<(f32, f32)> {
 enum Tab {
     Sample,
     Mix,
+    Eq,
     Effects,
     Record,
     Song,
@@ -280,6 +281,8 @@ pub struct App {
     tab: Tab,
     /// Panneau du bas (Sample, Filtre & mix…) agrandi sur toute la fenêtre.
     editor_full: bool,
+    /// Spectre du son du pad sélectionné, pour l'onglet Égaliseur.
+    eq_spectrum: eq_tab::SpectrumCache,
     fx: FxParams,
     onset_sensitivity: f32,
     /// Départ des boucles automatiques (début de la zone ou premier coup).
@@ -347,6 +350,7 @@ pub struct App {
     stems: stems_tab::StemsState,
 }
 
+mod eq_tab;
 #[cfg(feature = "stems")]
 mod stems_tab;
 
@@ -456,6 +460,7 @@ impl App {
             selected: 0,
             tab: Tab::Sample,
             editor_full: false,
+            eq_spectrum: Default::default(),
             fx: FxParams::default(),
             onset_sensitivity: 0.5,
             loop_anchor: LoopAnchor::default(),
@@ -1563,6 +1568,7 @@ impl App {
             for (t, label) in [
                 (Tab::Sample, "〰 Sample"),
                 (Tab::Mix, "🎚 Filtre & mix"),
+                (Tab::Eq, "📈 Égaliseur"),
                 (Tab::Effects, "✨ Effets"),
                 (Tab::Record, "🎙 Enregistrer"),
                 (Tab::Song, "🎼 Song"),
@@ -1580,7 +1586,7 @@ impl App {
             } else {
                 &self.pads[pad].name
             };
-            if matches!(self.tab, Tab::Sample | Tab::Mix | Tab::Record) {
+            if matches!(self.tab, Tab::Sample | Tab::Mix | Tab::Eq | Tab::Record) {
                 ui.strong(format!("Pad {} : {}", pad + 1, name));
             }
             #[cfg(feature = "stems")]
@@ -1602,6 +1608,7 @@ impl App {
         match self.tab {
             Tab::Sample => self.sample_tab(ui),
             Tab::Mix => self.mix_tab(ui),
+            Tab::Eq => self.eq_tab(ui),
             Tab::Effects => self.fx_tab(ui),
             Tab::Record => self.record_tab(ui),
             Tab::Song => self.song_tab(ui),

@@ -191,7 +191,7 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 - « ✂ Aux attaques » : une tranche par coup détecté. Le curseur « sensibilité » règle combien d'attaques sont trouvées.",
     },
     Chapter {
-        title: "9. Filtre & mix, Effets",
+        title: "9. Filtre & mix, Égaliseur, Effets",
         body: "# Onglet « 🎚 Filtre & mix » (pour le pad sélectionné)
 - Volume, Panoramique (gauche / droite).
 - Accord : de −24 à +24 demi-tons. Sur la SP-1200, le son change de hauteur à la manière de la machine (avec son grain).
@@ -200,6 +200,16 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 - Même sans réglage, un mini-fondu de 5 ms évite les clics quand une boucle est relancée, au STOP et quand toutes les voix sont prises.
 - Filtre : passe-bas, passe-haut ou passe-bande, avec fréquence et résonance.
 - Envoi réverbération et Envoi delay : la quantité de son envoyée vers les effets.
+
+# Onglet « 📈 Égaliseur » (pour le pad sélectionné)
+L'égaliseur (EQ) monte ou baisse certaines fréquences du son : plus de graves, moins de « boue », plus de brillance…
+- 4 bandes : 1 Graves (tout ce qui est sous la fréquence), 2 Bas-médiums et 3 Hauts-médiums (une cloche autour de la fréquence), 4 Aigus (tout ce qui est au-dessus). Chaque bande va de −15 à +15 dB.
+- La courbe montre l'effet de l'égaliseur ; en gris derrière, le spectre de la zone DÉBUT–FIN du son, pour voir où est son énergie.
+- Tire un point numéroté : gauche-droite change la fréquence, haut-bas le gain. Molette sur le point 2 ou 3 : cloche plus large ou plus étroite. Double clic sur un point : retour à 0 dB.
+- Les mêmes réglages existent en curseurs sous la courbe (Gain, Fréq., Largeur), avec un bouton « 0 » par bande.
+- « Égaliseur actif » : décoche pour comparer avec le son d'origine. « ⟲ Remettre à plat » remet tout à 0 dB.
+- Préréglages : Plus de punch, Moins boueux, Plus brillant, Radio / téléphone, À plat.
+- L'égaliseur passe avant le filtre de l'onglet Filtre & mix. Il est gardé dans le projet et s'entend à l'export.
 
 # Onglet « ✨ Effets » (communs à tous les pads)
 - Réverbération : niveau, taille, amortissement.
