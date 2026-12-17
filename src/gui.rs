@@ -278,6 +278,8 @@ pub struct App {
     flash: [Option<Instant>; NUM_PADS],
     selected: usize,
     tab: Tab,
+    /// Panneau du bas (Sample, Filtre & mix…) agrandi sur toute la fenêtre.
+    editor_full: bool,
     fx: FxParams,
     onset_sensitivity: f32,
     /// Départ des boucles automatiques (début de la zone ou premier coup).
@@ -453,6 +455,7 @@ impl App {
             flash: [None; NUM_PADS],
             selected: 0,
             tab: Tab::Sample,
+            editor_full: false,
             fx: FxParams::default(),
             onset_sensitivity: 0.5,
             loop_anchor: LoopAnchor::default(),
@@ -1584,6 +1587,16 @@ impl App {
             if self.tab == Tab::Stems {
                 ui.weak("Séparer un morceau en voix, batterie, basse et autres");
             }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (label, tip) = if self.editor_full {
+                    ("🗗 Réduire", "Revenir à la grille (Échap)")
+                } else {
+                    ("⛶ Plein écran", "Agrandir ce panneau sur toute la fenêtre")
+                };
+                if ui.button(label).on_hover_text(tip).clicked() {
+                    self.editor_full = !self.editor_full;
+                }
+            });
         });
         ui.separator();
         match self.tab {
@@ -2225,7 +2238,8 @@ impl App {
                 );
             });
         }
-        let height = (ui.available_height() - 52.0).clamp(80.0, 260.0);
+        let max = if self.editor_full { 2000.0 } else { 260.0 };
+        let height = (ui.available_height() - 52.0).clamp(80.0, max);
         let (rect, resp) = ui.allocate_exact_size(
             Vec2::new(ui.available_width(), height),
             Sense::click_and_drag(),
@@ -3604,6 +3618,18 @@ impl eframe::App for App {
         });
         self.update_window(&ctx);
         self.help_window(&ctx);
+        if self.editor_full && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.editor_full = false;
+        }
+        if self.editor_full {
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.add_space(4.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("editor-scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| self.editor_ui(ui));
+            });
+        } else {
         egui::Panel::bottom("editor")
             .resizable(true)
             .default_size(370.0)
@@ -3641,6 +3667,7 @@ impl eframe::App for App {
                 );
             });
         });
+        }
         if self.playing {
             ctx.request_repaint();
         }
