@@ -291,6 +291,11 @@ En haut : « Gris anthracite », « Noir » ou « Clair ». Le skin, la machine 
 - Clique sur « ✂ Séparer en 4 stems ». La barre montre l'avancement : compte environ 12 s par minute de musique sur un Mac M3.
 - Pendant le calcul, tu peux continuer à jouer et à éditer : la séparation tourne à part.
 
+# Séparer le son d'un pad
+- Dans l'onglet « 〰 Sample », choisis le pad puis clique sur « ✂ Stems ».
+- C'est la zone jouée du pad (entre DÉBUT et FIN) qui est séparée : découpe d'abord si tu ne veux qu'un passage. Ça marche aussi pour un son enregistré au micro ou étiré au tempo.
+- L'onglet « ✂ Stems » s'ouvre tout seul et la séparation démarre. La suite est la même (écouter, poser sur les pads).
+
 # Écouter et poser sur les pads
 - Chaque stem a sa forme d'onde : « ▶ Écouter » (ou un clic sur la forme d'onde) le fait entendre, « ■ Arrêter » le coupe.
 - Choisis le pad de chaque stem dans sa liste « Pad ». Par défaut, ce sont les 4 premiers pads libres.
@@ -298,7 +303,7 @@ En haut : « Gris anthracite », « Noir » ou « Clair ». Le skin, la machine 
 - « ⬇ Exporter… » enregistre un stem en WAV, AIFF, FLAC ou MP3.
 
 # Où sont les fichiers
-Les 4 stems sont rangés dans Musique › MPC Sampler › Stems › « nom du morceau - stems ». Clique sur le chemin affiché pour ouvrir le dossier dans le Finder.
+Les 4 stems sont rangés dans Musique › MPC Sampler › Stems › « nom du morceau - stems ». Le son d'un pad passe par Musique › MPC Sampler › Stems › Sons des pads. Clique sur le chemin affiché pour ouvrir le dossier dans le Finder.
 
 # Premier usage
 - Le modèle de séparation (HT-Demucs, environ 200 Mo) se télécharge une seule fois, avec sa propre barre de progression. Il faut une connexion Internet pour cette fois-là.
