@@ -244,7 +244,8 @@ Le choix de machine et la case Couleur sont gardés d'un lancement à l'autre.",
     Chapter {
         title: "12. Projets, sauvegarde et export",
         body: "# Projets
-- « 💾 Enregistrer le projet » (Cmd+S) : enregistre séquences, song, sons et réglages dans un fichier .mpcproj. Les sons enregistrés ou découpés sont copiés dans un dossier à côté.
+- « 💾 Enregistrer le projet » (Cmd+S) : enregistre séquences, song, sons et réglages dans un fichier .mpcproj. Tous les sons sont copiés dans un dossier « nom-du-projet_sons » à côté du fichier : tu peux déplacer ou supprimer les fichiers d'origine, ou copier le projet sur un autre Mac (le .mpcproj et son dossier _sons ensemble), rien ne manquera.
+- Si un son reste introuvable à l'ouverture, l'app le cherche aussi dans le dossier _sons et à côté du projet.
 - « Enregistrer sous… » : une copie sous un autre nom.
 - « 📁 Ouvrir un projet » : reprend un projet enregistré.
 

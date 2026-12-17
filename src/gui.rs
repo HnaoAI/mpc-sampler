@@ -917,8 +917,10 @@ impl App {
         };
     }
 
-    /// Écrit le projet ; les sons sans fichier (enregistrés, synthétiques) sont copiés en WAV
-    /// dans `<projet>_sons/`. Renvoie le nombre de sons copiés.
+    /// Écrit le projet ; tous les sons sont rangés dans `<projet>_sons/` : les sons sans
+    /// fichier (enregistrés, synthétiques) y sont écrits en WAV, les sons chargés depuis un
+    /// fichier hors du dossier du projet y sont copiés tels quels. Renvoie le nombre de sons
+    /// copiés.
     fn write_project(&self, path: &Path) -> Result<usize> {
         let dir = path.parent().unwrap_or(Path::new("."));
         let stem = path
@@ -932,7 +934,38 @@ impl App {
             let mut file = None;
             if let Some(src) = &p.source {
                 file = match &p.path {
-                    Some(f) if f.exists() => Some(relative_to(f, dir)),
+                    Some(f) if f.exists() => {
+                        let rel = relative_to(f, dir);
+                        if !Path::new(&rel).is_absolute() {
+                            // Déjà dans le dossier du projet : on garde le chemin relatif.
+                            Some(rel)
+                        } else {
+                            // Son externe : copié dans `<projet>_sons/` pour que le projet
+                            // reste complet si le fichier d'origine est déplacé.
+                            let key = Arc::as_ptr(src);
+                            match written.iter().find(|(k, _)| *k == key) {
+                                Some((_, f)) => Some(f.clone()),
+                                None => {
+                                    std::fs::create_dir_all(&sounds_dir)?;
+                                    let original = f
+                                        .file_name()
+                                        .map(|n| n.to_string_lossy().into_owned())
+                                        .unwrap_or_else(|| "son.wav".into());
+                                    let dest =
+                                        sounds_dir.join(format!("pad{:02}-{original}", i + 1));
+                                    // Déjà copié (sauvegarde précédente ou automatique) : pas
+                                    // besoin de recopier un gros fichier toutes les 30 s. On
+                                    // recopie si l'original a changé depuis (taille ou date).
+                                    if !already_copied(f, &dest) {
+                                        std::fs::copy(f, &dest)?;
+                                    }
+                                    let rel = relative_to(&dest, dir);
+                                    written.push((key, rel.clone()));
+                                    Some(rel)
+                                }
+                            }
+                        }
+                    }
                     _ => {
                         let key = Arc::as_ptr(src);
                         match written.iter().find(|(k, _)| *k == key) {
@@ -1010,11 +1043,27 @@ impl App {
             };
             let mut ok = false;
             if let Some(f) = &pf.file {
-                let full_path = if Path::new(f).is_absolute() {
+                let mut full_path = if Path::new(f).is_absolute() {
                     PathBuf::from(f)
                 } else {
                     dir.join(f)
                 };
+                if !full_path.exists() {
+                    // Son déplacé : on le cherche dans `<projet>_sons/` puis à côté du projet.
+                    if let Some(name) = full_path.file_name().map(|n| n.to_owned()) {
+                        let stem = path
+                            .file_stem()
+                            .map(|s| s.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| "projet".into());
+                        let sounds_dir = dir.join(format!("{stem}_sons"));
+                        if let Some(found) = [sounds_dir.join(&name), dir.join(&name)]
+                            .into_iter()
+                            .find(|c| c.exists())
+                        {
+                            full_path = found;
+                        }
+                    }
+                }
                 if let Some(&(_, j)) = loaded.iter().find(|(p, _)| *p == full_path) {
                     // Même fichier qu'un autre pad (tranches) : on partage le son.
                     let (src, full, peaks) = (
@@ -3811,6 +3860,18 @@ fn relative_to(f: &Path, dir: &Path) -> String {
         .into_owned()
 }
 
+/// `dest` est déjà une copie à jour de `src` : même taille et copiée après la dernière
+/// modification de `src`.
+fn already_copied(src: &Path, dest: &Path) -> bool {
+    let (Ok(s), Ok(d)) = (std::fs::metadata(src), std::fs::metadata(dest)) else {
+        return false;
+    };
+    match (s.modified(), d.modified()) {
+        (Ok(sm), Ok(dm)) => s.len() == d.len() && dm >= sm,
+        _ => false,
+    }
+}
+
 /// Nom de fichier sûr à partir d'un nom de pad.
 fn safe_name(name: &str) -> String {
     let s: String = name
@@ -4084,9 +4145,26 @@ mod tests {
         }];
         app.song_mode = true;
         app.bpm = 101.0;
+        // Un son chargé depuis un fichier hors du dossier du projet, sur le pad 4.
+        let outside = std::env::temp_dir().join("mpc-sampler-proj-test-ext");
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(&outside).unwrap();
+        let ext = outside.join("caisse.wav");
+        sample::write_wav_mono(&ext, &vec![0.25; 3000], 44_100).unwrap();
+        app.load_file(3, &ext);
+        assert_eq!(app.pads[3].path.as_deref(), Some(ext.as_path()));
         let path = dir.join("essai.mpcproj");
-        assert_eq!(app.write_project(&path).unwrap(), 1);
-        assert!(dir.join("essai_sons").read_dir().unwrap().count() == 1);
+        // L'enregistrement, le son externe et les sons du kit de démo sont tous copiés.
+        let copied = app.write_project(&path).unwrap();
+        assert!(copied >= 2, "{copied}");
+        let files = || dir.join("essai_sons").read_dir().unwrap().count();
+        assert_eq!(files(), copied);
+        assert!(dir.join("essai_sons").join("pad04-caisse.wav").exists());
+        // Deuxième sauvegarde (comme la sauvegarde automatique) : rien de plus.
+        assert_eq!(app.write_project(&path).unwrap(), copied);
+        assert_eq!(files(), copied);
+        // Le fichier d'origine disparaît : le projet reste complet.
+        std::fs::remove_dir_all(&outside).unwrap();
 
         let mut other = App::new(None, egui::Context::default()).unwrap();
         other.open_project(&path);
@@ -4103,6 +4181,16 @@ mod tests {
         assert_eq!(other.pads[6].name, "enregistrement");
         assert_eq!((other.pads[6].start, other.pads[6].end), (100, 3000));
         assert_eq!(other.pads[6].params.cutoff_hz, 1234.0);
+        // Le son externe est relu depuis la copie du projet.
+        assert!(other.pads[3]
+            .full
+            .as_ref()
+            .is_some_and(|f| !f.data.is_empty()));
+        assert!(other.pads[3]
+            .path
+            .as_ref()
+            .unwrap()
+            .starts_with(dir.join("essai_sons")));
         // Les deux tranches du pad 1 partagent le même fichier.
         assert_eq!(other.pads[0].path, other.pads[1].path);
         assert!(Arc::ptr_eq(
