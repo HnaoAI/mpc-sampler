@@ -182,6 +182,10 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 - Glisse à deux doigts vers la gauche ou la droite (ou utilise la barre sous le son) pour te déplacer.
 - Boutons : − et ＋ ; « Zone » montre la partie entre DÉBUT et FIN ; « Début » et « Fin » font un gros plan sur un marqueur ; « Tout » revient au son entier.
 
+# Plein écran
+- « ⛶ Plein écran », à droite des onglets, agrandit le panneau du bas sur toute la fenêtre : la forme d'onde devient bien plus haute, pratique pour placer DÉBUT et FIN au plus près. Marche aussi pour Filtre & mix, Effets et les autres onglets.
+- « 🗗 Réduire » ou la touche Échap ramène la grille. Les pads au clavier et Espace (lecture) marchent toujours en plein écran.
+
 # Découper en tranches (chop)
 - « Découper la zone en » 2, 4, 8 ou 16 : tranches égales, placées sur ce pad et les suivants.
 - « ✂ Aux attaques » : une tranche par coup détecté. Le curseur « sensibilité » règle combien d'attaques sont trouvées.",
@@ -298,6 +302,7 @@ Les 4 stems sont rangés dans Musique › MPC Sampler › Stems › « nom du mo
 - Cmd+Maj+Z ou Cmd+Y : rétablir
 - Cmd+S : enregistrer le projet
 - Cmd+F (aide ouverte) : rechercher dans l'aide
+- Échap : quitter le plein écran du panneau du bas
 
 # Pads (clavier Mac français)
 - W X C V : pads 1 à 4
@@ -550,6 +555,13 @@ mod tests {
         let h = a.iter().find(|h| h.chapter == 6).unwrap();
         assert!(h.title_match);
         assert!(!h.passages.is_empty());
+    }
+
+    #[test]
+    fn full_screen_is_documented() {
+        let hits = search("plein ecran");
+        assert!(hits.iter().any(|h| h.chapter == 7));
+        assert!(search("echap").iter().any(|h| h.chapter == 15));
     }
 
     #[test]
