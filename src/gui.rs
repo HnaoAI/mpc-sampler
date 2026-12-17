@@ -3618,7 +3618,11 @@ impl eframe::App for App {
         });
         self.update_window(&ctx);
         self.help_window(&ctx);
-        if self.editor_full && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        // Échap quitte le plein écran, sauf si un champ de texte a la main (il s'en sert).
+        if self.editor_full
+            && !ctx.egui_wants_keyboard_input()
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        {
             self.editor_full = false;
         }
         if self.editor_full {
@@ -3630,43 +3634,43 @@ impl eframe::App for App {
                     .show(ui, |ui| self.editor_ui(ui));
             });
         } else {
-        egui::Panel::bottom("editor")
-            .resizable(true)
-            .default_size(370.0)
-            .min_size(200.0)
-            .show(ui, |ui| {
-                ui.add_space(4.0);
+            egui::Panel::bottom("editor")
+                .resizable(true)
+                .default_size(370.0)
+                .min_size(200.0)
+                .show(ui, |ui| {
+                    ui.add_space(4.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("editor-scroll")
+                        .show(ui, |ui| self.editor_ui(ui));
+                });
+            egui::CentralPanel::default().show(ui, |ui| {
+                self.transport_ui(ui);
+                ui.separator();
+                self.sequence_bar(ui);
+                self.long_sound_hint(ui);
+                ui.separator();
+                // La grille prend la hauteur dont elle a besoin (défilement au-delà) et les
+                // touches de transport se placent juste en dessous, centrées.
+                const KEYS_HEIGHT: f32 = 100.0;
                 egui::ScrollArea::vertical()
-                    .id_salt("editor-scroll")
-                    .show(ui, |ui| self.editor_ui(ui));
+                    .id_salt("grid-v")
+                    .auto_shrink([false, true])
+                    .max_height((ui.available_height() - KEYS_HEIGHT).max(120.0))
+                    .show(ui, |ui| self.grid_ui(ui));
+                ui.add_space(4.0);
+                ui.vertical_centered(|ui| {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(500.0, 96.0),
+                        egui::Layout::left_to_right(egui::Align::Min),
+                        |ui| {
+                            self.transport_keys(ui);
+                            ui.add_space(10.0);
+                            self.velocity_knob_ui(ui);
+                        },
+                    );
+                });
             });
-        egui::CentralPanel::default().show(ui, |ui| {
-            self.transport_ui(ui);
-            ui.separator();
-            self.sequence_bar(ui);
-            self.long_sound_hint(ui);
-            ui.separator();
-            // La grille prend la hauteur dont elle a besoin (défilement au-delà) et les
-            // touches de transport se placent juste en dessous, centrées.
-            const KEYS_HEIGHT: f32 = 100.0;
-            egui::ScrollArea::vertical()
-                .id_salt("grid-v")
-                .auto_shrink([false, true])
-                .max_height((ui.available_height() - KEYS_HEIGHT).max(120.0))
-                .show(ui, |ui| self.grid_ui(ui));
-            ui.add_space(4.0);
-            ui.vertical_centered(|ui| {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(500.0, 96.0),
-                    egui::Layout::left_to_right(egui::Align::Min),
-                    |ui| {
-                        self.transport_keys(ui);
-                        ui.add_space(10.0);
-                        self.velocity_knob_ui(ui);
-                    },
-                );
-            });
-        });
         }
         if self.playing {
             ctx.request_repaint();
