@@ -1898,6 +1898,29 @@ impl App {
                 self.pads[pad].looping = looping;
                 self.apply_region(pad);
             }
+            #[cfg(feature = "stems")]
+            {
+                let busy = self.stems_busy();
+                if ui
+                    .add_enabled(
+                        has_sound && !busy,
+                        egui::Button::new(egui::RichText::new("✂ Stems").color(Color32::WHITE))
+                            .fill(Color32::from_rgb(208, 106, 30)),
+                    )
+                    .on_hover_text(
+                        "Sépare la zone de ce pad en voix, batterie, basse et autres \
+                         (onglet ✂ Stems)",
+                    )
+                    .on_disabled_hover_text(if busy {
+                        "Une séparation est déjà en cours"
+                    } else {
+                        "Charge d'abord un son sur ce pad"
+                    })
+                    .clicked()
+                {
+                    self.stems_from_pad(pad, ui.ctx().clone());
+                }
+            }
             if ui.button("↺ Son entier").clicked() {
                 if let Some(full) = &self.pads[pad].full {
                     self.pads[pad].end = full.data.len();
