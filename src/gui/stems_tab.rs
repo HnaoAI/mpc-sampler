@@ -72,6 +72,8 @@ pub(super) struct StemsState {
     total: Duration,
     /// Stem en écoute et quand l'écoute a commencé.
     previewing: Option<(usize, Instant)>,
+    /// Pad dont vient le morceau (bouton « ✂ Stems » de l'onglet Sample).
+    from_pad: Option<usize>,
 }
 
 impl StemsState {
@@ -91,6 +93,37 @@ fn stems_root() -> PathBuf {
         .map(PathBuf::from)
         .map(|h| h.join("Music").join("MPC Sampler").join("Stems"))
         .unwrap_or_else(|| std::env::temp_dir().join("MPC Sampler Stems"))
+}
+
+/// Zone jouée d'un pad ramenée au son d'origine : `start..end` comptent en échantillons du
+/// son préparé (`full_len`, au taux du moteur), le son d'origine en a `src_len`.
+fn zone_in_source(start: usize, end: usize, full_len: usize, src_len: usize) -> (usize, usize) {
+    if full_len == 0 || src_len == 0 {
+        return (0, 0);
+    }
+    let map = |i: usize| ((i.min(full_len) as u128 * src_len as u128) / full_len as u128) as usize;
+    let (a, b) = (map(start), map(end).min(src_len));
+    (a.min(b), b)
+}
+
+/// Nom de fichier sans caractères gênants pour le Finder.
+fn file_safe(name: &str) -> String {
+    let s: String = name
+        .chars()
+        .map(|c| {
+            if matches!(c, '/' | ':' | '\\') {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let s = s.trim().to_string();
+    if s.is_empty() {
+        "son".into()
+    } else {
+        s
+    }
 }
 
 /// Les 4 pads où poser les stems : à partir du premier pad libre, en sautant les pads
@@ -180,6 +213,7 @@ impl App {
                     .pick_file()
                 {
                     self.stems.song = Some(p);
+                    self.stems.from_pad = None;
                     self.stems.error = None;
                 }
             }
@@ -195,6 +229,10 @@ impl App {
                         .as_ref()
                         .filter(|_| !busy)
                         .map(|r| r.sep.duree_morceau);
+                    let name = match self.stems.from_pad {
+                        Some(pad) => format!("son du pad {} ({name})", pad + 1),
+                        None => name,
+                    };
                     match same {
                         Some(d) => ui.label(format!("{name} · {}", duration_label(d))),
                         None => ui.label(name),
@@ -259,6 +297,50 @@ impl App {
         self.stems.started = Some(Instant::now());
         self.stems.job = Some(spawn(song, self.sample_rate, ctx));
         self.status = "Séparation en cours…".into();
+    }
+
+    /// Une séparation ou une pose sur les pads est en cours.
+    pub(super) fn stems_busy(&self) -> bool {
+        self.stems.job.is_some() || self.stems.placing.is_some()
+    }
+
+    /// « ✂ Stems » de l'onglet Sample : sépare le son du pad (sa zone jouée) sans passer par
+    /// un fichier. Son entier avec un fichier d'origine : on sépare ce fichier (stéréo) ;
+    /// sinon (zone, enregistrement, son étiré) on écrit la zone dans un WAV à côté des stems.
+    pub(super) fn stems_from_pad(&mut self, pad: usize, ctx: egui::Context) {
+        if self.stems_busy() {
+            return;
+        }
+        let p = &self.pads[pad];
+        let (Some(full), Some(source)) = (p.full.clone(), p.source.clone()) else {
+            return;
+        };
+        let whole = p.start == 0 && p.end >= full.data.len();
+        let song = match (&p.path, whole) {
+            (Some(path), true) if path.exists() => path.clone(),
+            _ => {
+                let (a, b) = zone_in_source(p.start, p.end, full.data.len(), source.0.len());
+                let name = if p.name.is_empty() {
+                    format!("Pad {}", pad + 1)
+                } else {
+                    format!("Pad {} - {}", pad + 1, file_safe(&p.name))
+                };
+                let dir = stems_root().join("Sons des pads");
+                let path = dir.join(format!("{name}.wav"));
+                let res = std::fs::create_dir_all(&dir)
+                    .map_err(anyhow::Error::from)
+                    .and_then(|_| sample::write_wav_mono(&path, &source.0[a..b], source.1));
+                if let Err(e) = res {
+                    self.status = format!("Erreur : {e:#}");
+                    return;
+                }
+                path
+            }
+        };
+        self.stems.song = Some(song);
+        self.stems.from_pad = Some(pad);
+        self.tab = super::Tab::Stems;
+        self.start_separation(ctx);
     }
 
     /// Lit les messages du thread de séparation.
@@ -692,6 +774,25 @@ mod tests {
         assert_eq!(pads_label(&[4, 5, 6, 7]), "pads 5 à 8");
         assert_eq!(pads_label(&[7, 6, 5, 4]), "pads 5 à 8");
         assert_eq!(pads_label(&[4, 6, 7, 8]), "pads 5, 7, 8 et 9");
+    }
+
+    #[test]
+    fn zone_du_pad_dans_le_son_d_origine() {
+        // Son préparé à 40 kHz, d'origine à 44,1 kHz : même durée, positions proportionnelles.
+        assert_eq!(zone_in_source(0, 40_000, 40_000, 44_100), (0, 44_100));
+        assert_eq!(
+            zone_in_source(10_000, 20_000, 40_000, 44_100),
+            (11_025, 22_050)
+        );
+        // Fin au-delà du son : bornée.
+        assert_eq!(zone_in_source(0, 50_000, 40_000, 44_100), (0, 44_100));
+        assert_eq!(zone_in_source(0, 10, 0, 10), (0, 0));
+    }
+
+    #[test]
+    fn nom_de_fichier_sans_barres() {
+        assert_eq!(file_safe("Break 1/2: intro"), "Break 1-2- intro");
+        assert_eq!(file_safe("  "), "son");
     }
 
     #[test]

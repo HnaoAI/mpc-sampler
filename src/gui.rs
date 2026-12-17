@@ -1138,6 +1138,42 @@ impl App {
         };
     }
 
+    /// « Nouveau projet » : arrête la lecture et vide tout (séquences, song, pads, effets).
+    /// La machine, la couleur et le skin (réglages de l'app) ne bougent pas. Cmd+Z revient en arrière.
+    fn new_project(&mut self) {
+        self.stop();
+        self.recording = false;
+        for pad in 0..NUM_PADS {
+            self.pads[pad] = Pad::default();
+            self.ctrl.send(Command::SetSample {
+                pad,
+                sample: Arc::new(Sample::new("", Vec::new())),
+            });
+            self.apply_params(pad);
+        }
+        self.push_mutes();
+        let mut first = Sequence::empty(1);
+        first.name = "Séquence 1".into();
+        self.sequences = vec![first];
+        self.current = 0;
+        self.song = vec![SongStep {
+            sequence: 0,
+            repeats: 1,
+        }];
+        self.song_mode = false;
+        self.bpm = 92.0;
+        self.swing = self.machine.clock().snap_swing(58.0);
+        self.fx = FxParams::default();
+        self.selected = 0;
+        self.visible_rows = 8;
+        self.editor_full = false;
+        self.first_hit = None;
+        self.tempo = None;
+        self.project_path = None;
+        self.push_all();
+        self.status = "Nouveau projet : tout est vide (Cmd+Z pour revenir en arrière)".into();
+    }
+
     fn save_project_dialog(&mut self, save_as: bool) {
         let path = match (&self.project_path, save_as) {
             (Some(p), false) => Some(p.clone()),
@@ -1356,6 +1392,13 @@ impl App {
             });
         ui.add_space(4.0);
         ui.horizontal(|ui| {
+            if ui
+                .button("🗋 Nouveau projet")
+                .on_hover_text("Tout vider : séquences, song, pads et sons de démo (Cmd+Z pour revenir en arrière)")
+                .clicked()
+            {
+                self.new_project();
+            }
             if ui.button("📁 Ouvrir un projet").clicked() {
                 if let Some(p) = rfd::FileDialog::new()
                     .add_filter("Projet MPC Sampler", &["mpcproj"])
@@ -1903,6 +1946,29 @@ impl App {
             {
                 self.pads[pad].looping = looping;
                 self.apply_region(pad);
+            }
+            #[cfg(feature = "stems")]
+            {
+                let busy = self.stems_busy();
+                if ui
+                    .add_enabled(
+                        has_sound && !busy,
+                        egui::Button::new(egui::RichText::new("✂ Stems").color(Color32::WHITE))
+                            .fill(Color32::from_rgb(208, 106, 30)),
+                    )
+                    .on_hover_text(
+                        "Sépare la zone de ce pad en voix, batterie, basse et autres \
+                         (onglet ✂ Stems)",
+                    )
+                    .on_disabled_hover_text(if busy {
+                        "Une séparation est déjà en cours"
+                    } else {
+                        "Charge d'abord un son sur ce pad"
+                    })
+                    .clicked()
+                {
+                    self.stems_from_pad(pad, ui.ctx().clone());
+                }
             }
             if ui.button("↺ Son entier").clicked() {
                 if let Some(full) = &self.pads[pad].full {

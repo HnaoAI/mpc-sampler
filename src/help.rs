@@ -27,6 +27,7 @@ Un kit de batterie acoustique est déjà chargé : chaque ligne du séquenceur e
 - Mets tes propres sons : clique sur le nom d'une ligne puis « 📂 Charger un son » en bas, ou « Charger un kit (dossier) » pour tout un dossier.
 - Enregistre ton travail avec « 💾 Enregistrer le projet » (Cmd+S). De toute façon, l'app fait une sauvegarde automatique toutes les 30 secondes.
 - Une erreur ? Cmd+Z annule la dernière opération.
+- Pour partir d'une page blanche (sans les sons et la boucle de démo) : « 🗋 Nouveau projet », en haut à gauche (chapitre 12).
 
 # Trouver une réponse dans l'aide
 - Tape un mot dans « 🔍 Rechercher dans l'aide », en haut à gauche de cette fenêtre (Cmd+F quand l'aide est ouverte) : seuls les chapitres qui en parlent restent dans le sommaire, et les passages trouvés s'affichent, surlignés.
@@ -244,6 +245,7 @@ Le choix de machine et la case Couleur sont gardés d'un lancement à l'autre.",
     Chapter {
         title: "12. Projets, sauvegarde et export",
         body: "# Projets
+- « 🗋 Nouveau projet » : repart de zéro en un clic. La lecture s'arrête, toutes les séquences et le song sont effacés (il reste une « Séquence 1 » vide d'une mesure), tous les pads sont vidés (les sons de démo aussi) et le tempo, le swing et les effets reviennent à leurs valeurs de départ (92 BPM, swing 58 %). La machine, la case Couleur et le skin ne changent pas. Pense à enregistrer avant si tu veux garder ton travail. Cmd+Z remet tout comme avant.
 - « 💾 Enregistrer le projet » (Cmd+S) : enregistre séquences, song, sons et réglages dans un fichier .mpcproj. Tous les sons sont copiés dans un dossier « nom-du-projet_sons » à côté du fichier : tu peux déplacer ou supprimer les fichiers d'origine, ou copier le projet sur un autre Mac (le .mpcproj et son dossier _sons ensemble), rien ne manquera.
 - Si un son reste introuvable à l'ouverture, l'app le cherche aussi dans le dossier _sons et à côté du projet.
 - « Enregistrer sous… » : une copie sous un autre nom.
@@ -292,6 +294,11 @@ En haut : « Gris anthracite », « Noir » ou « Clair ». Le skin, la machine 
 - Clique sur « ✂ Séparer en 4 stems ». La barre montre l'avancement : compte environ 12 s par minute de musique sur un Mac M3.
 - Pendant le calcul, tu peux continuer à jouer et à éditer : la séparation tourne à part.
 
+# Séparer le son d'un pad
+- Dans l'onglet « 〰 Sample », choisis le pad puis clique sur « ✂ Stems ».
+- C'est la zone jouée du pad (entre DÉBUT et FIN) qui est séparée : découpe d'abord si tu ne veux qu'un passage. Ça marche aussi pour un son enregistré au micro ou étiré au tempo.
+- L'onglet « ✂ Stems » s'ouvre tout seul et la séparation démarre. La suite est la même (écouter, poser sur les pads).
+
 # Écouter et poser sur les pads
 - Chaque stem a sa forme d'onde : « ▶ Écouter » (ou un clic sur la forme d'onde) le fait entendre, « ■ Arrêter » le coupe.
 - Choisis le pad de chaque stem dans sa liste « Pad ». Par défaut, ce sont les 4 premiers pads libres.
@@ -299,7 +306,7 @@ En haut : « Gris anthracite », « Noir » ou « Clair ». Le skin, la machine 
 - « ⬇ Exporter… » enregistre un stem en WAV, AIFF, FLAC ou MP3.
 
 # Où sont les fichiers
-Les 4 stems sont rangés dans Musique › MPC Sampler › Stems › « nom du morceau - stems ». Clique sur le chemin affiché pour ouvrir le dossier dans le Finder.
+Les 4 stems sont rangés dans Musique › MPC Sampler › Stems › « nom du morceau - stems ». Le son d'un pad passe par Musique › MPC Sampler › Stems › Sons des pads. Clique sur le chemin affiché pour ouvrir le dossier dans le Finder.
 
 # Premier usage
 - Le modèle de séparation (HT-Demucs, environ 200 Mo) se télécharge une seule fois, avec sa propre barre de progression. Il faut une connexion Internet pour cette fois-là.
@@ -571,6 +578,14 @@ mod tests {
         let h = a.iter().find(|h| h.chapter == 6).unwrap();
         assert!(h.title_match);
         assert!(!h.passages.is_empty());
+    }
+
+    #[test]
+    fn new_project_is_documented() {
+        let hits = search("nouveau projet");
+        assert!(hits
+            .iter()
+            .any(|h| h.chapter == 11 && !h.passages.is_empty()));
     }
 
     #[test]
