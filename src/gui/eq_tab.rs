@@ -83,7 +83,10 @@ pub(super) fn spectrum(data: &[f32], sample_rate: u32) -> Vec<f32> {
 }
 
 /// Préréglages proposés : nom, aide, et (gain dB, fréquence Hz, largeur) de chaque bande.
-const PRESETS: [(&str, &str, [(f32, f32, f32); EQ_BANDS]); 5] = [
+/// (gain dB, fréquence Hz, largeur) de chaque bande d'un préréglage.
+type PresetBands = [(f32, f32, f32); EQ_BANDS];
+
+const PRESETS: [(&str, &str, PresetBands); 5] = [
     (
         "À plat",
         "Aucune correction",
@@ -344,7 +347,7 @@ impl App {
                 }
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
             }
-            for i in 0..EQ_BANDS {
+            for (i, info) in EQ_BAND_INFO.iter().enumerate() {
                 let c = band_colour(i);
                 let c = if p.eq.on { c } else { c.gamma_multiply(0.4) };
                 let pos = point(i, &p.eq);
@@ -369,7 +372,7 @@ impl App {
                         egui::Align2::CENTER_BOTTOM,
                         format!(
                             "{} · {} · {:+.1} dB",
-                            EQ_BAND_INFO[i].name,
+                            info.name,
                             hz_label(b.freq_hz),
                             b.gain_db
                         ),
@@ -394,9 +397,7 @@ impl App {
                     ui.weak("Largeur");
                     ui.label("");
                     ui.end_row();
-                    for i in 0..EQ_BANDS {
-                        let info = &EQ_BAND_INFO[i];
-                        let b = &mut p.eq.bands[i];
+                    for (i, (info, b)) in EQ_BAND_INFO.iter().zip(&mut p.eq.bands).enumerate() {
                         ui.horizontal(|ui| {
                             ui.colored_label(band_colour(i), format!("● {}", i + 1));
                             ui.strong(info.name);
