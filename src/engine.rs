@@ -139,6 +139,8 @@ pub enum Command {
     Stop,
     /// Écoute d'un son hors pads (stems d'un morceau…), sans effets ; `None` l'arrête.
     Preview(Option<Arc<Sample>>),
+    /// Coupe les sons d'un pad (bouton STOP de l'écoute du sample), avec un mini-fondu anti-clic.
+    StopPad(usize),
 }
 
 /// Côté contrôle : envoie des commandes au moteur.
@@ -431,6 +433,14 @@ impl Engine {
         self.playing = false;
     }
 
+    /// Éteint en quelques millisecondes toutes les voix d'un pad (le séquenceur continue).
+    pub fn stop_pad(&mut self, pad: usize) {
+        let choke = ms_to_frames(CHOKE_MS as f32, self.sample_rate);
+        for v in self.voices.iter_mut().filter(|v| v.pad == pad) {
+            v.release(choke);
+        }
+    }
+
     pub fn stop(&mut self) {
         self.playing = false;
         self.paused = false;
@@ -546,6 +556,7 @@ impl Engine {
                     Command::Play => self.play(),
                     Command::Pause => self.pause(),
                     Command::Stop => self.stop(),
+                    Command::StopPad(pad) => self.stop_pad(pad),
                     Command::Preview(p) => self.preview = p.map(|s| (s.clone(), s.start)),
                 }
             }
@@ -1164,6 +1175,22 @@ mod tests {
         // La voix volée s'éteint en 5 ms : pas de chute d'un huitième d'un coup.
         assert!(full - y[0] < full / 8.0 * 0.5, "{} -> {}", full, y[0]);
         assert!((y[9] - full * 7.0 / 8.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn stop_pad_silences_only_that_pad() {
+        let mut e = Engine::new(1000);
+        e.set_sample(0, Arc::new(Sample::new("a", vec![0.1; 1000])));
+        e.set_sample(1, Arc::new(Sample::new("b", vec![0.1; 1000])));
+        e.trigger(0, 127);
+        e.trigger(1, 127);
+        let both = render_flat(&mut e, 10)[5];
+        e.stop_pad(0);
+        let y = render_flat(&mut e, 20);
+        // Mini-fondu (pas de clic), puis seul le pad 1 sonne encore.
+        assert!(both - y[0] < both / 2.0 * 0.5, "{} -> {}", both, y[0]);
+        assert!((y[19] - both / 2.0).abs() < 1e-3, "{}", y[19]);
+        assert!(e.voices.iter().all(|v| v.pad == 1));
     }
 
     #[test]

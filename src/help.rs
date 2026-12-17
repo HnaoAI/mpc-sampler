@@ -137,7 +137,7 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 
 # Charger, écouter, retirer
 - « 📂 Charger un son » : WAV, AIFF, MP3, FLAC, OGG, M4A/AAC, CAF.
-- « ▶ Écouter » joue le son ; un trait blanc suit la lecture sur la forme d'onde.
+- « ▶ Écouter » joue le son ; un trait blanc suit la lecture sur la forme d'onde. « ■ Stop » le coupe (utile pour un son long ou en boucle) sans arrêter la séquence.
 - « 🗑 Retirer le son » vide le pad (les notes de la grille restent).
 
 # Début et fin
@@ -174,7 +174,7 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 
 # Régler la boucle à la main
 - La boucle auto n'est qu'un point de départ : glisse DÉBUT (vert) et FIN (rouge) sur la forme d'onde pour la recaler. Zoome (« Début », « Fin ») pour placer chaque marqueur au plus près du coup.
-- « ▶ Écouter » fait tourner la boucle pour vérifier qu'elle s'enchaîne sans à-coup (STOP l'arrête) ; le tempo du son est recalculé sur la nouvelle zone.
+- « ▶ Écouter » fait tourner la boucle pour vérifier qu'elle s'enchaîne sans à-coup (« ■ Stop » l'arrête) ; le tempo du son est recalculé sur la nouvelle zone.
 - Cmd + Z annule la boucle auto comme chaque déplacement de marqueur.
 
 # Zoomer pour découper précisément
@@ -184,6 +184,7 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 
 # Plein écran
 - « ⛶ Plein écran », à droite des onglets, agrandit le panneau du bas sur toute la fenêtre : la forme d'onde devient bien plus haute, pratique pour placer DÉBUT et FIN au plus près. Marche aussi pour Filtre & mix, Effets et les autres onglets.
+- Sous la forme d'onde, deux grosses touches servent à écouter le sample : PLAY joue la zone entre DÉBUT et FIN (en boucle si « Boucle » est cochée), sa lumière verte reste allumée pendant que le son joue et le temps écoulé s'affiche à côté (« 0.19 s / 0.60 s ») ; STOP coupe le son en douceur, sans clic. Ces touches ne lancent ni n'arrêtent la séquence : c'est le PLAY / STOP du transport, sous la grille, qui fait ça.
 - « 🗗 Réduire » ou la touche Échap ramène la grille. Les pads au clavier et Espace (lecture) marchent toujours en plein écran.
 
 # Découper en tranches (chop)
@@ -575,6 +576,10 @@ mod tests {
         let hits = search("plein ecran");
         assert!(hits.iter().any(|h| h.chapter == 7));
         assert!(search("echap").iter().any(|h| h.chapter == 15));
+        // Les touches d'écoute du plein écran sont décrites avec lui.
+        assert!(search("ecouter le sample play stop")
+            .iter()
+            .any(|h| h.chapter == 7));
     }
 
     #[test]

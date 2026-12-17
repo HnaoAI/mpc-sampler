@@ -197,6 +197,8 @@ const AUTOSAVE_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 const UNDO_DEPTH: usize = 200;
 
 const PEAK_COLUMNS: usize = 1024;
+/// Hauteur réservée aux touches d'écoute PLAY / STOP sous la forme d'onde (plein écran).
+const LISTEN_KEYS_HEIGHT: f32 = 106.0;
 
 fn compute_peaks(data: &[f32]) -> Vec<(f32, f32)> {
     if data.is_empty() {
@@ -1832,6 +1834,13 @@ impl App {
             if ui.button("▶ Écouter").clicked() {
                 self.pad_hit(pad, self.default_velocity.max(100), false);
             }
+            if ui
+                .button("■ Stop")
+                .on_hover_text("Couper le son de ce pad")
+                .clicked()
+            {
+                self.ctrl.send(Command::StopPad(pad));
+            }
             let mut looping = self.pads[pad].looping;
             if ui
                 .checkbox(&mut looping, "Boucle")
@@ -1862,6 +1871,9 @@ impl App {
             }
         });
         self.waveform_ui(ui);
+        if self.editor_full {
+            self.listen_keys(ui, pad);
+        }
         ui.horizontal(|ui| {
             ui.label("Découper la zone en :");
             for n in [2usize, 4, 8, 16] {
@@ -1894,6 +1906,61 @@ impl App {
                 }
             }
             ui.add(egui::Slider::new(&mut self.onset_sensitivity, 0.0..=1.0).text("sensibilité"));
+        });
+    }
+
+    /// Plein écran : touches STOP et PLAY pour écouter le son du pad (zone DÉBUT–FIN),
+    /// centrées sous la forme d'onde. Elles ne touchent pas au séquenceur.
+    fn listen_keys(&mut self, ui: &mut egui::Ui, pad: usize) {
+        let pal = self.skin.palette();
+        let has_sound = self.pads[pad].full.is_some();
+        let pos = self.pad_pos[pad].load(Ordering::Relaxed);
+        let sounding = pos > 0;
+        ui.add_space(6.0);
+        // Deux touches + le texte, centrés (largeur fixe : un cadre centré s'étirerait).
+        const WIDTH: f32 = 2.0 * skin::KEY_SIZE.x + 2.0 * 14.0 + 150.0 + 24.0;
+        ui.horizontal(|ui| {
+            ui.add_space(((ui.available_width() - WIDTH) / 2.0).max(0.0));
+            egui::Frame::new()
+                .fill(pal.well)
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(egui::Margin::symmetric(12, 6))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = 14.0;
+                    ui.horizontal(|ui| {
+                        ui.add_enabled_ui(has_sound, |ui| {
+                            if skin::transport_key(ui, self.skin, TransportKey::Stop, false)
+                                .on_hover_text("Couper le son du sample")
+                                .clicked()
+                            {
+                                self.ctrl.send(Command::StopPad(pad));
+                            }
+                            if skin::transport_key(ui, self.skin, TransportKey::Play, sounding)
+                                .on_hover_text("Écouter le sample, de DÉBUT à FIN (en boucle si « Boucle » est coché)")
+                                .clicked()
+                            {
+                                self.pad_hit(pad, self.default_velocity.max(100), false);
+                            }
+                        });
+                        ui.vertical(|ui| {
+                            ui.set_width(150.0);
+                            ui.add_space(18.0);
+                            ui.strong("Écouter le sample");
+                            let p = &self.pads[pad];
+                            let sr = self.sample_rate as f32;
+                            let len = p.end.saturating_sub(p.start) as f32 / sr;
+                            let text = if !has_sound {
+                                "Pad vide".to_string()
+                            } else if sounding {
+                                let at = ((pos - 1) as f32 / sr - p.start as f32 / sr).clamp(0.0, len);
+                                format!("{at:.2} s / {len:.2} s")
+                            } else {
+                                format!("Zone de {len:.2} s")
+                            };
+                            ui.label(egui::RichText::new(text).monospace());
+                        });
+                    });
+                });
         });
     }
 
@@ -2245,8 +2312,13 @@ impl App {
                 );
             });
         }
-        let max = if self.editor_full { 2000.0 } else { 260.0 };
-        let height = (ui.available_height() - 52.0).clamp(80.0, max);
+        let (max, below) = if self.editor_full {
+            // Place pour les touches PLAY / STOP d'écoute sous la forme d'onde.
+            (2000.0, 52.0 + LISTEN_KEYS_HEIGHT)
+        } else {
+            (260.0, 52.0)
+        };
+        let height = (ui.available_height() - below).clamp(80.0, max);
         let (rect, resp) = ui.allocate_exact_size(
             Vec2::new(ui.available_width(), height),
             Sense::click_and_drag(),
