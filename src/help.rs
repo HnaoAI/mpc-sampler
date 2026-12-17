@@ -195,6 +195,9 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
         body: "# Onglet « 🎚 Filtre & mix » (pour le pad sélectionné)
 - Volume, Panoramique (gauche / droite).
 - Accord : de −24 à +24 demi-tons. Sur la SP-1200, le son change de hauteur à la manière de la machine (avec son grain).
+- Fondu d'entrée : le son monte en douceur depuis le silence (de « aucun » à 5 s).
+- Fondu de sortie (fade out) : le son s'éteint en douceur avant la fin de sa zone DÉBUT–FIN. Pour un son en boucle, c'est la durée d'extinction quand tu appuies sur STOP. Le bouton « 0 » enlève le fondu.
+- Même sans réglage, un mini-fondu de 5 ms évite les clics quand une boucle est relancée, au STOP et quand toutes les voix sont prises.
 - Filtre : passe-bas, passe-haut ou passe-bande, avec fréquence et résonance.
 - Envoi réverbération et Envoi delay : la quantité de son envoyée vers les effets.
 
