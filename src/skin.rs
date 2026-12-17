@@ -491,3 +491,156 @@ pub fn velocity_knob(
     let changed = *value != before;
     (resp, changed)
 }
+
+/// Plage du bouton de volume de piste, en dB : tout à gauche = silence, puis −40 dB à +6 dB.
+pub const TRACK_VOL_MIN_DB: f32 = -40.0;
+pub const TRACK_VOL_MAX_DB: f32 = 6.0;
+
+/// Position du bouton (0 à 1) pour un gain linéaire.
+pub fn track_vol_pos(gain: f32) -> f32 {
+    if gain <= 1e-4 {
+        return 0.0;
+    }
+    let db = 20.0 * gain.log10();
+    ((db - TRACK_VOL_MIN_DB) / (TRACK_VOL_MAX_DB - TRACK_VOL_MIN_DB)).clamp(0.0, 1.0)
+}
+
+/// Gain linéaire pour une position du bouton (0 à 1). La position 0 coupe le son.
+pub fn track_vol_gain(pos: f32) -> f32 {
+    if pos <= 0.0 {
+        return 0.0;
+    }
+    let db = TRACK_VOL_MIN_DB + pos.min(1.0) * (TRACK_VOL_MAX_DB - TRACK_VOL_MIN_DB);
+    10f32.powf(db / 20.0)
+}
+
+/// Texte du volume en dB (« −∞ » pour le silence).
+pub fn track_vol_label(gain: f32) -> String {
+    if gain <= 1e-4 {
+        "−∞ dB".into()
+    } else {
+        let db = 20.0 * gain.log10();
+        if db.abs() < 0.05 {
+            "0 dB".into()
+        } else {
+            format!("{db:+.1} dB").replace('-', "−")
+        }
+    }
+}
+
+/// Petit bouton rotatif de volume pour une ligne du séquenceur. Glisser vers le haut ou la
+/// droite monte le volume, molette = ±1 dB, double-clic = 0 dB. `dimmed` grise la piste coupée.
+pub fn track_volume_knob(
+    ui: &mut egui::Ui,
+    skin: Skin,
+    size: Vec2,
+    gain: &mut f32,
+    dimmed: bool,
+    wheel_acc: &mut f32,
+) -> (egui::Response, bool) {
+    use std::f32::consts::PI;
+    let p = skin.palette();
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let before = *gain;
+    let mut pos = track_vol_pos(*gain);
+    let span = TRACK_VOL_MAX_DB - TRACK_VOL_MIN_DB;
+
+    if resp.double_clicked() {
+        *gain = 1.0;
+    } else if resp.dragged() {
+        let d = resp.drag_delta();
+        // 150 px pour toute la course ; Maj = réglage fin.
+        let fine = if ui.input(|i| i.modifiers.shift) {
+            0.2
+        } else {
+            1.0
+        };
+        let delta = (d.x - d.y) / 150.0 * fine;
+        if delta != 0.0 {
+            pos = (pos + delta).clamp(0.0, 1.0);
+            *gain = track_vol_gain(pos);
+        }
+    }
+    if resp.hovered() {
+        let dy = ui.input(|i| i.smooth_scroll_delta.y + i.smooth_scroll_delta.x);
+        if dy != 0.0 {
+            ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
+            *wheel_acc += dy;
+            let steps = (*wheel_acc / 24.0).trunc();
+            if steps != 0.0 {
+                *wheel_acc -= steps * 24.0;
+                let db = if *gain <= 1e-4 {
+                    TRACK_VOL_MIN_DB - 1.0
+                } else {
+                    20.0 * gain.log10()
+                };
+                let db = (db + steps).min(TRACK_VOL_MAX_DB);
+                *gain = if db < TRACK_VOL_MIN_DB {
+                    0.0
+                } else {
+                    10f32.powf(db / 20.0)
+                };
+            }
+        }
+    }
+
+    let painter = ui.painter_at(rect.expand(1.0));
+    let center = rect.center();
+    let r = (rect.width().min(rect.height()) * 0.5 - 1.5).max(4.0);
+    let (a0, sweep) = (0.75 * PI, 1.5 * PI);
+    let at = |a: f32, rad: f32| center + Vec2::new(a.cos(), a.sin()) * rad;
+    let t = track_vol_pos(*gain);
+    let accent = if dimmed {
+        p.text_dim
+    } else if *gain > 1.0 + 1e-3 {
+        Color32::from_rgb(230, 70, 50)
+    } else {
+        Color32::from_rgb(235, 120, 30)
+    };
+    // Piste de l'arc, puis la valeur.
+    let arc = |from: f32, to: f32| -> Vec<egui::Pos2> {
+        (0..=24)
+            .map(|i| at(a0 + sweep * (from + (to - from) * i as f32 / 24.0), r))
+            .collect()
+    };
+    painter.add(egui::Shape::line(arc(0.0, 1.0), Stroke::new(2.0, p.cell)));
+    if t > 0.0 {
+        painter.add(egui::Shape::line(arc(0.0, t), Stroke::new(2.0, accent)));
+    }
+    // Repère 0 dB.
+    let unity = -TRACK_VOL_MIN_DB / span;
+    painter.circle_filled(at(a0 + sweep * unity, r + 1.5), 1.0, p.text_dim);
+    let hot = resp.hovered() || resp.dragged();
+    painter.circle_filled(center, r - 3.0, if hot { p.key_top } else { p.key_bottom });
+    painter.line_segment(
+        [at(a0 + sweep * t, 1.5), at(a0 + sweep * t, r - 3.5)],
+        Stroke::new(1.6, if dimmed { p.text_dim } else { p.key_icon }),
+    );
+    let changed = (*gain - before).abs() > 1e-6;
+    (resp, changed)
+}
+
+#[cfg(test)]
+mod track_vol_tests {
+    use super::*;
+
+    #[test]
+    fn position_and_gain_round_trip() {
+        assert_eq!(track_vol_pos(0.0), 0.0);
+        assert_eq!(track_vol_gain(0.0), 0.0);
+        let unity = track_vol_pos(1.0);
+        assert!((unity - 40.0 / 46.0).abs() < 1e-5);
+        assert!((track_vol_gain(unity) - 1.0).abs() < 1e-4);
+        assert!((track_vol_gain(1.0) - 2.0).abs() < 0.01);
+        for g in [0.05f32, 0.3, 0.7, 1.0, 1.5] {
+            assert!((track_vol_gain(track_vol_pos(g)) - g).abs() < 1e-3 * g.max(1.0));
+        }
+    }
+
+    #[test]
+    fn labels() {
+        assert_eq!(track_vol_label(0.0), "−∞ dB");
+        assert_eq!(track_vol_label(1.0), "0 dB");
+        assert_eq!(track_vol_label(0.5), "−6.0 dB");
+    }
+}
