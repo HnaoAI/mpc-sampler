@@ -7,7 +7,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
-use crate::fx::{Delay, DelayDivision, FilterType, Reverb, Svf};
+use crate::fx::{Delay, DelayDivision, Eq, EqParams, FilterType, Reverb, Svf};
 use crate::machine::Machine;
 use crate::sample::Sample;
 use crate::sequencer::{
@@ -47,6 +47,8 @@ pub struct PadParams {
     /// Fondu de sortie en millisecondes : le son s'éteint en douceur avant la fin de sa zone
     /// (et, pour un son en boucle, après STOP). 0 = coupure d'origine.
     pub fade_out_ms: f32,
+    /// Égaliseur 4 bandes, appliqué avant le filtre.
+    pub eq: EqParams,
 }
 
 impl Default for PadParams {
@@ -62,6 +64,7 @@ impl Default for PadParams {
             tune: 0.0,
             fade_in_ms: 0.0,
             fade_out_ms: 0.0,
+            eq: EqParams::default(),
         }
     }
 }
@@ -234,6 +237,7 @@ pub struct Engine {
     position: Arc<AtomicU32>,
     pad_params: [PadParams; NUM_PADS],
     filters: [Svf; NUM_PADS],
+    eqs: [Eq; NUM_PADS],
     fx: FxParams,
     reverb: Reverb,
     delay: Delay,
@@ -275,6 +279,7 @@ impl Engine {
             position: Arc::new(AtomicU32::new(u32::MAX)),
             pad_params: [PadParams::default(); NUM_PADS],
             filters: [Svf::default(); NUM_PADS],
+            eqs: [Eq::default(); NUM_PADS],
             fx: FxParams::default(),
             reverb: Reverb::new(sample_rate),
             delay: Delay::new(sample_rate),
@@ -366,6 +371,7 @@ impl Engine {
                 params.resonance,
                 self.sample_rate,
             );
+            self.eqs[pad].set(&params.eq, self.sample_rate);
         }
     }
 
@@ -678,7 +684,7 @@ impl Engine {
             let (mut l, mut r, mut rev_in, mut del_in) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
             for (pad, &x) in bus.iter().enumerate() {
                 let p = &self.pad_params[pad];
-                let y = self.filters[pad].process(x) * p.volume;
+                let y = self.filters[pad].process(self.eqs[pad].process(x)) * p.volume;
                 l += y * (1.0 - p.pan).min(1.0);
                 r += y * (1.0 + p.pan).min(1.0);
                 rev_in += y * p.reverb_send;
