@@ -354,6 +354,17 @@ pub struct App {
     stems: stems_tab::StemsState,
 }
 
+/// Zone jouée d'un pad ramenée au son d'origine : `start..end` comptent en échantillons du
+/// son préparé (`full_len`, au taux du moteur), le son d'origine en a `src_len`.
+fn zone_in_source(start: usize, end: usize, full_len: usize, src_len: usize) -> (usize, usize) {
+    if full_len == 0 || src_len == 0 {
+        return (0, 0);
+    }
+    let map = |i: usize| ((i.min(full_len) as u128 * src_len as u128) / full_len as u128) as usize;
+    let (a, b) = (map(start), map(end).min(src_len));
+    (a.min(b), b)
+}
+
 mod eq_tab;
 #[cfg(feature = "stems")]
 mod stems_tab;
@@ -643,6 +654,45 @@ impl App {
             "{n} tranches placées sur les pads {} à {}",
             pad + 1,
             pad + n
+        );
+    }
+
+    /// « ⧉ Copier la zone » : copie le son du pad sur le premier pad vide, en ne gardant que ce
+    /// qui est entre DÉBUT et FIN (le reste est effacé dans la copie). Le pad d'origine ne
+    /// change pas ; la copie reprend ses réglages et devient le pad sélectionné.
+    fn copy_zone(&mut self, pad: usize) {
+        let p = &self.pads[pad];
+        let (Some(full), Some(source)) = (p.full.clone(), p.source.clone()) else {
+            return;
+        };
+        let (a, b) = zone_in_source(p.start, p.end, full.data.len(), source.0.len());
+        if b <= a {
+            self.status = "La zone entre DÉBUT et FIN est vide".into();
+            return;
+        }
+        let Some(target) = (pad + 1..NUM_PADS)
+            .chain(0..pad)
+            .find(|&i| self.pads[i].full.is_none())
+        else {
+            self.status = "Aucun pad vide pour recevoir la copie : retire d'abord un son".into();
+            return;
+        };
+        let name = format!("{} (zone)", p.name);
+        let params = p.params;
+        let tag = p.tag;
+        let data = source.0[a..b].to_vec();
+        let sr = source.1;
+        let secs = data.len() as f32 / sr as f32;
+        self.set_source(target, name, data, sr);
+        self.pads[target].params = params;
+        self.pads[target].tag = tag;
+        self.apply_params(target);
+        self.selected = target;
+        self.status = format!(
+            "Zone du pad {} copiée sur le pad {} ({secs:.2} s, avant DÉBUT et après FIN effacés). \
+             Cmd+Z pour annuler.",
+            pad + 1,
+            target + 1
         );
     }
 
@@ -1969,6 +2019,16 @@ impl App {
                 {
                     self.stems_from_pad(pad, ui.ctx().clone());
                 }
+            }
+            if ui
+                .add_enabled(has_sound, egui::Button::new("⧉ Copier la zone"))
+                .on_hover_text(
+                    "Copie ce son sur le premier pad vide en effaçant ce qui est avant DÉBUT \
+                     et après FIN. Le pad d'origine ne change pas.",
+                )
+                .clicked()
+            {
+                self.copy_zone(pad);
             }
             if ui.button("↺ Son entier").clicked() {
                 if let Some(full) = &self.pads[pad].full {
@@ -4180,6 +4240,60 @@ mod tests {
         assert!((est.bpm - 100.0).abs() < 1.0, "{}", est.bpm);
         app.restore(before);
         assert_eq!(app.pads[0].full.as_ref().unwrap().data.len(), len0);
+    }
+
+    #[test]
+    fn zone_du_pad_dans_le_son_d_origine() {
+        // Son préparé à 40 kHz, d'origine à 44,1 kHz : même durée, positions proportionnelles.
+        assert_eq!(zone_in_source(0, 40_000, 40_000, 44_100), (0, 44_100));
+        assert_eq!(
+            zone_in_source(10_000, 20_000, 40_000, 44_100),
+            (11_025, 22_050)
+        );
+        // Fin au-delà du son : bornée.
+        assert_eq!(zone_in_source(0, 50_000, 40_000, 44_100), (0, 44_100));
+        assert_eq!(zone_in_source(0, 10, 0, 10), (0, 0));
+    }
+
+    /// « Copier la zone » : la copie ne garde que DÉBUT..FIN, l'original ne bouge pas.
+    #[test]
+    fn copy_zone_keeps_only_between_markers() {
+        let mut app = App::new(None, egui::Context::default()).unwrap();
+        for i in 0..NUM_PADS {
+            app.clear_pad(i);
+        }
+        let sr = 44_100;
+        // Rampe : la valeur dit d'où vient chaque échantillon.
+        let ramp: Vec<f32> = (0..sr).map(|i| i as f32 / sr as f32).collect();
+        app.set_source(2, "rampe".into(), ramp, sr as u32);
+        let len = app.pads[2].full.as_ref().unwrap().data.len();
+        app.pads[2].start = len / 4;
+        app.pads[2].end = len * 3 / 4;
+        app.pads[2].params.tune = 3.0;
+        app.apply_region(2);
+        let before = app.snapshot();
+        app.copy_zone(2);
+        assert_eq!(app.selected, 3);
+        let c = &app.pads[3];
+        let src = &c.source.as_ref().unwrap().0;
+        assert!(
+            (src.len() as i64 - sr as i64 / 2).abs() <= 2,
+            "{}",
+            src.len()
+        );
+        assert!((src[0] - 0.25).abs() < 0.001);
+        assert!((src[src.len() - 1] - 0.75).abs() < 0.001);
+        assert_eq!((c.start, c.end), (0, c.full.as_ref().unwrap().data.len()));
+        assert_eq!(c.params.tune, 3.0);
+        assert_eq!(c.name, "rampe (zone)");
+        // L'original n'a pas changé.
+        assert_eq!((app.pads[2].start, app.pads[2].end), (len / 4, len * 3 / 4));
+        assert_eq!(app.pads[2].source.as_ref().unwrap().0.len(), sr);
+        // Pad vide suivant ; quand il n'y en a plus, rien ne change.
+        app.copy_zone(2);
+        assert!(app.pads[4].full.is_some());
+        app.restore(before);
+        assert!(app.pads[3].full.is_none());
     }
 
     /// Aller-retour complet d'un projet. Demande une sortie audio : `cargo test -- --ignored`.
