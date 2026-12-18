@@ -42,6 +42,10 @@ pub struct PadParams {
     /// Accord en demi-tons (-24 à +24). Comme sur les machines d'origine, le son est relu plus
     /// vite ou plus lentement : il change aussi de durée.
     pub tune: f32,
+    /// Réglette de vitesse façon platine (« pitch ») en pour cent, de −8 à +8 : le son tourne
+    /// plus vite ou plus lentement, sa hauteur et sa durée changent ensemble. S'ajoute à
+    /// l'accord et s'entend tout de suite sur un son en cours de lecture.
+    pub pitch_pct: f32,
     /// Fondu d'entrée en millisecondes (0 = attaque d'origine).
     pub fade_in_ms: f32,
     /// Fondu de sortie en millisecondes : le son s'éteint en douceur avant la fin de sa zone
@@ -62,6 +66,7 @@ impl Default for PadParams {
             reverb_send: 0.0,
             delay_send: 0.0,
             tune: 0.0,
+            pitch_pct: 0.0,
             fade_in_ms: 0.0,
             fade_out_ms: 0.0,
             eq: EqParams::default(),
@@ -202,6 +207,19 @@ fn ms_to_frames(ms: f32, sample_rate: u32) -> u32 {
 /// Rapport de vitesse de lecture pour un accord en demi-tons.
 pub fn tune_ratio(semitones: f32) -> f64 {
     2f64.powf(semitones.clamp(-24.0, 24.0) as f64 / 12.0)
+}
+
+/// Écart le plus grand de la réglette de vitesse, en pour cent (comme une platine Technics MK2).
+pub const PITCH_RANGE_PCT: f32 = 8.0;
+
+/// Rapport de vitesse de la réglette seule : +8 % → 1,08.
+pub fn pitch_ratio(pct: f32) -> f64 {
+    1.0 + pct.clamp(-PITCH_RANGE_PCT, PITCH_RANGE_PCT) as f64 / 100.0
+}
+
+/// Vitesse de lecture d'un pad : accord et réglette de vitesse réunis.
+pub fn speed_ratio(params: &PadParams) -> f64 {
+    tune_ratio(params.tune) * pitch_ratio(params.pitch_pct)
 }
 
 pub struct Engine {
@@ -374,6 +392,11 @@ impl Engine {
                 self.sample_rate,
             );
             self.eqs[pad].set(&params.eq, self.sample_rate);
+            // Comme sur une platine, la vitesse change pendant que le son tourne.
+            let step = speed_ratio(&params);
+            for v in self.voices.iter_mut().filter(|v| v.pad == pad) {
+                v.step = step;
+            }
         }
     }
 
@@ -478,7 +501,7 @@ impl Engine {
             pad,
             pos: sample.start,
             frac: 0.0,
-            step: tune_ratio(self.pad_params.get(pad).map_or(0.0, |p| p.tune)),
+            step: self.pad_params.get(pad).map_or(1.0, speed_ratio),
             sample,
             gain,
             age: self.voice_counter,
@@ -1267,6 +1290,55 @@ mod tests {
         let last = out.chunks(2).rposition(|f| f[0].abs() > 1e-6).unwrap();
         assert!((595..=605).contains(&last), "{last}");
         assert!((tune_ratio(-12.0) - 0.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn pitch_fader_changes_speed_and_adds_to_tune() {
+        assert!((pitch_ratio(8.0) - 1.08).abs() < 1e-9);
+        assert!((pitch_ratio(-20.0) - 0.92).abs() < 1e-9); // borné à ±8 %
+        let p = PadParams {
+            tune: 12.0,
+            pitch_pct: -8.0,
+            ..Default::default()
+        };
+        assert!((speed_ratio(&p) - 1.84).abs() < 1e-9);
+
+        let mut e = Engine::new(9600);
+        e.set_sample(0, Arc::new(Sample::new("long", vec![0.5; 1080])));
+        e.set_pad_params(
+            0,
+            PadParams {
+                pitch_pct: 8.0,
+                ..Default::default()
+            },
+        );
+        e.trigger(0, 127);
+        let mut out = vec![0.0f32; 2 * 1200];
+        e.process(&mut out, 2);
+        // +8 % : 1080 échantillons relus en 1000.
+        let last = out.chunks(2).rposition(|f| f[0].abs() > 1e-6).unwrap();
+        assert!((995..=1005).contains(&last), "{last}");
+    }
+
+    #[test]
+    fn pitch_fader_acts_on_a_sound_already_playing() {
+        let mut e = Engine::new(9600);
+        e.set_sample(0, Arc::new(Sample::new("long", vec![0.5; 2000])));
+        e.trigger(0, 127);
+        let mut out = vec![0.0f32; 2 * 1000];
+        e.process(&mut out, 2); // 1000 échantillons lus à vitesse normale
+        e.set_pad_params(
+            0,
+            PadParams {
+                pitch_pct: -8.0,
+                ..Default::default()
+            },
+        );
+        let mut out = vec![0.0f32; 2 * 1200];
+        e.process(&mut out, 2);
+        // Les 1000 restants, à 0,92 : 1087 échantillons de sortie.
+        let last = out.chunks(2).rposition(|f| f[0].abs() > 1e-6).unwrap();
+        assert!((1080..=1092).contains(&last), "{last}");
     }
 
     #[test]

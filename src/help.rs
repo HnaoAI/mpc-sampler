@@ -193,6 +193,14 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 - Glisse à deux doigts vers la gauche ou la droite (ou utilise la barre sous le son) pour te déplacer.
 - Boutons : − et ＋ ; « Zone » montre la partie entre DÉBUT et FIN ; « Début » et « Fin » font un gros plan sur un marqueur ; « Tout » revient au son entier.
 
+# Réglette de vitesse (pitch, façon platine)
+- À droite de la forme d'onde, la réglette « PITCH ADJ. » imite celle d'une platine Technics SL-1200 MK2 : elle fait tourner le son plus vite ou plus lentement, de −8 % à +8 %. Comme sur un vinyle, la hauteur et la durée changent ensemble (+8 % : plus aigu et plus court).
+- Comme sur la platine, « − » est en haut et « + » en bas : tire la réglette vers toi pour accélérer.
+- Au milieu, un cran : la réglette « tombe » sur 0 % quand tu passes à côté, et le voyant vert s'allume. Double-clic : retour à 0 %. Maj en glissant : réglage fin. Molette sur la réglette : ±0,1 %.
+- Le changement s'entend tout de suite, même pendant que le son joue (en boucle, c'est comme bouger la réglette pendant que le disque tourne).
+- Sous la réglette : l'écart en %, et le tempo du son à cette vitesse quand il est connu (sinon le rapport de vitesse, ×1.040 par exemple). Pour accélérer sans changer la hauteur, utilise plutôt « ⇤ Caler le son sur le projet ».
+- Le réglage est propre à chaque pad, s'ajoute à l'Accord (onglet Filtre & mix), est gardé dans le projet et Cmd + Z l'annule.
+
 # Plein écran
 - « ⛶ Plein écran », à droite des onglets, agrandit le panneau du bas sur toute la fenêtre : la forme d'onde devient bien plus haute, pratique pour placer DÉBUT et FIN au plus près. Marche aussi pour Filtre & mix, Effets et les autres onglets.
 - Sous la forme d'onde, deux grosses touches servent à écouter le sample : PLAY joue la zone entre DÉBUT et FIN (en boucle si « Boucle » est cochée), sa lumière verte reste allumée pendant que le son joue et le temps écoulé s'affiche à côté (« 0.19 s / 0.60 s ») ; STOP coupe le son en douceur, sans clic. Ces touches ne lancent ni n'arrêtent la séquence : c'est le PLAY / STOP du transport, sous la grille, qui fait ça.
@@ -207,7 +215,7 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
         title: "9. Filtre & mix, Égaliseur, Effets",
         body: "# Onglet « 🎚 Filtre & mix » (pour le pad sélectionné)
 - Volume (aussi réglable avec le petit bouton rond au début de la ligne, dans la grille), Panoramique (gauche / droite).
-- Accord : de −24 à +24 demi-tons. Sur la SP-1200, le son change de hauteur à la manière de la machine (avec son grain).
+- Accord : de −24 à +24 demi-tons. Sur la SP-1200, le son change de hauteur à la manière de la machine (avec son grain). Pour un réglage fin façon platine (±8 %), utilise la réglette de vitesse à droite de la forme d'onde (onglet Sample).
 - Fondu d'entrée : le son monte en douceur depuis le silence (de « aucun » à 5 s).
 - Fondu de sortie (fade out) : le son s'éteint en douceur avant la fin de sa zone DÉBUT–FIN. Pour un son en boucle, c'est la durée d'extinction quand tu appuies sur STOP. Le bouton « 0 » enlève le fondu.
 - Même sans réglage, un mini-fondu de 5 ms évite les clics quand une boucle est relancée, au STOP et quand toutes les voix sont prises.
