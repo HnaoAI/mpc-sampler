@@ -180,6 +180,14 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 - « ▶ Écouter » fait tourner la boucle pour vérifier qu'elle s'enchaîne sans à-coup (« ■ Stop » l'arrête) ; le tempo du son est recalculé sur la nouvelle zone.
 - Cmd + Z annule la boucle auto comme chaque déplacement de marqueur.
 
+# Repères de temps et de mesure
+- Case « Repères temps et mesures », au-dessus de la forme d'onde : des traits bleus fins marquent chaque temps, des traits bleus épais numérotés (1, 2, 3…) chaque mesure de 4 temps. La case reste comme tu l'as laissée d'un lancement à l'autre.
+- La grille suit le tempo du son (avec ×2 / ÷2 si tu les as utilisés), ou celui du projet si le son n'a pas de tempo net. Le tempo utilisé est rappelé sur la ligne.
+- Le « 1 » part du premier coup après DÉBUT. S'il tombe à côté, glisse la poignée jaune (le petit triangle en bas de la forme d'onde) : toute la grille suit. « ⟲ Recaler » la remet sur le premier coup. Le « 1 » choisi est gardé dans le projet et Cmd + Z l'annule.
+- Avant le « 1 », la grille continue en plus pâle, sans numéros.
+- Zoome pour voir les temps : quand ils sont trop serrés, seuls les traits de mesure restent.
+- « ✂ Aux temps » et « ✂ Aux mesures » (sous la forme d'onde) découpent la zone sur ces repères.
+
 # Zoomer pour découper précisément
 - Pince le trackpad ou fais Cmd + molette sur la forme d'onde : le zoom se fait autour du pointeur, jusqu'à voir chaque échantillon.
 - Glisse à deux doigts vers la gauche ou la droite (ou utilise la barre sous le son) pour te déplacer.
@@ -192,7 +200,8 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 
 # Découper en tranches (chop)
 - « Découper la zone en » 2, 4, 8 ou 16 : tranches égales, placées sur ce pad et les suivants.
-- « ✂ Aux attaques » : une tranche par coup détecté. Le curseur « sensibilité » règle combien d'attaques sont trouvées.",
+- « ✂ Aux attaques » : une tranche par coup détecté. Le curseur « sensibilité » règle combien d'attaques sont trouvées.
+- « ✂ Aux temps » : une tranche par temps ; « ✂ Aux mesures » : une tranche par mesure de 4 temps, sur les repères bleus (voir « Repères de temps et de mesure »). Une levée d'au moins un demi-temps avant le premier repère a sa propre tranche.",
     },
     Chapter {
         title: "9. Filtre & mix, Égaliseur, Effets",
