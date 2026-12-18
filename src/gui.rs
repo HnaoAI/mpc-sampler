@@ -201,6 +201,8 @@ const UNDO_DEPTH: usize = 200;
 const PEAK_COLUMNS: usize = 1024;
 /// Hauteur réservée aux touches d'écoute PLAY / STOP sous la forme d'onde (plein écran).
 const LISTEN_KEYS_HEIGHT: f32 = 106.0;
+/// Largeur réservée à la réglette de vitesse à droite de la forme d'onde (écart compris).
+const PITCH_FADER_WIDTH: f32 = 86.0;
 
 fn compute_peaks(data: &[f32]) -> Vec<(f32, f32)> {
     if data.is_empty() {
@@ -1631,7 +1633,7 @@ impl App {
         let spt = samples_per_tick(self.sample_rate, self.bpm);
         self.pads.iter().enumerate().find_map(|(pad, p)| {
             let s = p.prepared.as_ref()?;
-            let samples = s.region_len() as f64 / crate::engine::tune_ratio(p.params.tune);
+            let samples = s.region_len() as f64 / crate::engine::speed_ratio(&p.params);
             let bars = self.seq().bars_to_fit(pad, samples / spt)?;
             Some((pad, samples / self.sample_rate as f64, bars))
         })
@@ -2565,6 +2567,201 @@ impl App {
         });
     }
 
+    /// Réglette de vitesse façon platine Technics SL-1200 MK2 : ±8 %, « − » en haut et « + » en
+    /// bas, cran au centre avec le voyant vert du zéro. Le son tourne plus vite ou plus lentement
+    /// (hauteur et durée changent ensemble), y compris pendant qu'il joue.
+    fn pitch_fader(&mut self, ui: &mut egui::Ui, pad: usize, area: egui::Rect) {
+        use crate::engine::{pitch_ratio, speed_ratio, PITCH_RANGE_PCT};
+        let range = PITCH_RANGE_PCT;
+        let painter = ui.painter_at(area.expand(2.0));
+        painter.rect_filled(area, CornerRadius::same(4), Color32::from_gray(28));
+        let label_font = egui::FontId::proportional(10.0);
+        painter.text(
+            egui::pos2(area.center().x, area.top() + 4.0),
+            egui::Align2::CENTER_TOP,
+            "PITCH ADJ.",
+            label_font.clone(),
+            Color32::from_gray(170),
+        );
+        // Piste : de −8 (haut) à +8 (bas), comme sur la platine.
+        let track = egui::Rect::from_min_max(
+            egui::pos2(area.left(), area.top() + 24.0),
+            egui::pos2(area.right(), area.bottom() - 46.0),
+        );
+        let slot_x = area.left() + area.width() * 0.62;
+        let y_of = |pct: f32| track.top() + (pct + range) / (2.0 * range) * track.height();
+        let pct_of = |y: f32| ((y - track.top()) / track.height() * 2.0 - 1.0) * range;
+        let resp = ui
+            .interact(
+                area,
+                ui.make_persistent_id(("vitesse", pad)),
+                Sense::click_and_drag(),
+            )
+            .on_hover_text(
+                "Vitesse du son, comme la réglette d'une platine : vers le bas il tourne plus \
+                 vite (plus aigu, plus court), vers le haut plus lentement. Cran au zéro \
+                 (voyant vert). Maj : réglage fin · molette : ±0,1 % · double-clic : 0 %.",
+            );
+        let mut pct = self.pads[pad].params.pitch_pct;
+        let before = pct;
+        if resp.double_clicked() {
+            pct = 0.0;
+        } else if resp.dragged() || resp.clicked() {
+            let fine = ui.input(|i| i.modifiers.shift);
+            if fine && resp.dragged() {
+                pct += resp.drag_delta().y / track.height() * 2.0 * range * 0.1;
+            } else if let Some(p) = resp.interact_pointer_pos() {
+                pct = pct_of(p.y);
+                // Le cran du milieu : on « tombe » sur zéro en passant à côté.
+                if pct.abs() < 0.3 {
+                    pct = 0.0;
+                }
+            }
+        }
+        if resp.hovered() {
+            // Un cran de molette = 0,1 % (vers le bas = plus vite, comme la réglette).
+            let notches: f32 = ui.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::MouseWheel { delta, .. } if delta.y != 0.0 => {
+                            Some(-delta.y.signum())
+                        }
+                        _ => None,
+                    })
+                    .sum()
+            });
+            pct += 0.1 * notches;
+        }
+        pct = ((pct * 10.0).round() / 10.0).clamp(-range, range);
+        if pct != before {
+            self.pads[pad].params.pitch_pct = pct;
+            self.apply_params(pad);
+        }
+
+        // Graduations : un trait par %, chiffre tous les 2 %, signe aux extrémités.
+        let tick = Color32::from_gray(150);
+        let per_pct = track.height() / (2.0 * range);
+        let every = if per_pct >= 7.0 { 2 } else { 4 };
+        for i in -(range as i32)..=(range as i32) {
+            let y = y_of(i as f32);
+            let long = i % every == 0;
+            if !long && per_pct < 4.0 {
+                continue;
+            }
+            let x0 = slot_x - if long { 16.0 } else { 11.0 };
+            painter.hline(x0..=slot_x - 6.0, y, Stroke::new(1.0, tick));
+            if long && i != 0 {
+                painter.text(
+                    egui::pos2(x0 - 3.0, y),
+                    egui::Align2::RIGHT_CENTER,
+                    format!("{}", i.abs()),
+                    label_font.clone(),
+                    tick,
+                );
+            }
+        }
+        painter.text(
+            egui::pos2(slot_x + 9.0, track.top()),
+            egui::Align2::LEFT_CENTER,
+            "−",
+            egui::FontId::proportional(13.0),
+            tick,
+        );
+        painter.text(
+            egui::pos2(slot_x + 9.0, track.bottom()),
+            egui::Align2::LEFT_CENTER,
+            "+",
+            egui::FontId::proportional(13.0),
+            tick,
+        );
+        // Voyant du zéro (vert allumé quand la vitesse est d'origine).
+        let led = Color32::from_rgb(90, 230, 110);
+        let zero_y = y_of(0.0);
+        let led_c = egui::pos2(slot_x - 24.0, zero_y);
+        if pct == 0.0 {
+            painter.circle_filled(led_c, 6.0, led.gamma_multiply(0.25));
+            painter.circle_filled(led_c, 3.5, led);
+        } else {
+            painter.circle_filled(led_c, 3.5, Color32::from_rgb(30, 60, 35));
+        }
+        // Fente.
+        painter.rect_filled(
+            egui::Rect::from_center_size(
+                egui::pos2(slot_x, track.center().y),
+                Vec2::new(5.0, track.height() + 6.0),
+            ),
+            CornerRadius::same(2),
+            Color32::from_gray(8),
+        );
+        // Curseur métallique avec son trait de repère.
+        let knob =
+            egui::Rect::from_center_size(egui::pos2(slot_x, y_of(pct)), Vec2::new(34.0, 16.0));
+        painter.rect_filled(
+            knob.translate(Vec2::new(1.0, 2.0)),
+            CornerRadius::same(2),
+            Color32::from_black_alpha(120),
+        );
+        let metal = if resp.dragged() || resp.hovered() {
+            215
+        } else {
+            195
+        };
+        painter.rect_filled(knob, CornerRadius::same(2), Color32::from_gray(metal));
+        painter.rect_filled(
+            egui::Rect::from_min_max(knob.min, egui::pos2(knob.max.x, knob.center().y)),
+            CornerRadius::same(2),
+            Color32::from_gray(metal + 20),
+        );
+        painter.rect_stroke(
+            knob,
+            CornerRadius::same(2),
+            Stroke::new(1.0, Color32::from_gray(80)),
+            egui::StrokeKind::Inside,
+        );
+        painter.hline(
+            knob.x_range().shrink(3.0),
+            knob.center().y,
+            Stroke::new(2.0, Color32::from_gray(30)),
+        );
+
+        // Lecture : pourcentage, et tempo du son à cette vitesse quand on le connaît.
+        let text = if pct == 0.0 {
+            "0.0 %".to_string()
+        } else {
+            format!("{pct:+.1} %")
+        };
+        painter.text(
+            egui::pos2(area.center().x, area.bottom() - 30.0),
+            egui::Align2::CENTER_CENTER,
+            text,
+            egui::FontId::monospace(14.0),
+            if pct == 0.0 {
+                led
+            } else {
+                Color32::from_rgb(255, 170, 60)
+            },
+        );
+        let bpm = self
+            .tempo
+            .as_ref()
+            .and_then(|(k, est, factor)| (k.0 == pad).then(|| est.map(|e| e.bpm * factor))?);
+        let sub = match bpm {
+            Some(bpm) => format!(
+                "{:.1} BPM",
+                bpm as f64 * speed_ratio(&self.pads[pad].params)
+            ),
+            None => format!("×{:.3}", pitch_ratio(pct)),
+        };
+        painter.text(
+            egui::pos2(area.center().x, area.bottom() - 12.0),
+            egui::Align2::CENTER_CENTER,
+            sub,
+            label_font,
+            Color32::from_gray(170),
+        );
+    }
+
     fn waveform_ui(&mut self, ui: &mut egui::Ui) {
         let pad = self.selected;
         let full = self.pads[pad].full.clone();
@@ -2627,11 +2824,28 @@ impl App {
         } else {
             (260.0, 52.0)
         };
-        let height = (ui.available_height() - below).clamp(80.0, max);
-        let (rect, resp) = ui.allocate_exact_size(
-            Vec2::new(ui.available_width(), height),
+        // Avec un son, assez de hauteur pour que la réglette de vitesse reste maniable
+        // (le panneau défile au besoin).
+        let min = if full.is_some() { 150.0 } else { 80.0 };
+        let height = (ui.available_height() - below).clamp(min, max);
+        // La réglette de vitesse se tient à droite de la forme d'onde, sur toute sa hauteur.
+        let fader_w = if full.is_some() {
+            PITCH_FADER_WIDTH
+        } else {
+            0.0
+        };
+        let (row, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
+        let rect = egui::Rect::from_min_max(row.min, egui::pos2(row.max.x - fader_w, row.max.y));
+        let resp = ui.interact(
+            rect,
+            ui.make_persistent_id("forme_onde"),
             Sense::click_and_drag(),
         );
+        if full.is_some() {
+            let fader = egui::Rect::from_min_max(egui::pos2(rect.max.x + 8.0, row.min.y), row.max);
+            self.pitch_fader(ui, pad, fader);
+        }
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, CornerRadius::same(4), Color32::from_gray(22));
         let Some(full) = full else {
