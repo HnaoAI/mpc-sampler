@@ -146,6 +146,7 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 - Clique ou glisse sur la forme d'onde : le marqueur le plus proche se déplace (vert = DÉBUT, rouge = FIN). Seule la partie entre les deux est jouée.
 - « Boucle » : la zone se répète jusqu'au coup suivant sur ce pad ou jusqu'à l'arrêt.
 - « ↺ Son entier » remet les marqueurs aux extrémités.
+- « ⧉ Copier la zone » copie le son sur le premier pad vide en ne gardant que la partie entre DÉBUT et FIN : tout ce qui est avant DÉBUT et après FIN est effacé dans la copie. Le pad d'origine reste intact ; la copie garde ses réglages (accord, filtre, égaliseur, volume) et devient le pad sélectionné. Cmd+Z pour annuler.
 
 # Tempo du son (BPM)
 - Au-dessus de la forme d'onde, la ligne « Tempo du son » affiche le tempo du sample du pad sélectionné (la zone entre DÉBUT et FIN), calculé à partir de ses coups, et sa fiabilité (élevée, moyenne, faible). Ce n'est pas le tempo du projet, qui reste en haut de la fenêtre. Il est recalculé dès que tu lâches un marqueur.

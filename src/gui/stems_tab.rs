@@ -95,17 +95,6 @@ fn stems_root() -> PathBuf {
         .unwrap_or_else(|| std::env::temp_dir().join("MPC Sampler Stems"))
 }
 
-/// Zone jouée d'un pad ramenée au son d'origine : `start..end` comptent en échantillons du
-/// son préparé (`full_len`, au taux du moteur), le son d'origine en a `src_len`.
-fn zone_in_source(start: usize, end: usize, full_len: usize, src_len: usize) -> (usize, usize) {
-    if full_len == 0 || src_len == 0 {
-        return (0, 0);
-    }
-    let map = |i: usize| ((i.min(full_len) as u128 * src_len as u128) / full_len as u128) as usize;
-    let (a, b) = (map(start), map(end).min(src_len));
-    (a.min(b), b)
-}
-
 /// Nom de fichier sans caractères gênants pour le Finder.
 fn file_safe(name: &str) -> String {
     let s: String = name
@@ -319,7 +308,7 @@ impl App {
         let song = match (&p.path, whole) {
             (Some(path), true) if path.exists() => path.clone(),
             _ => {
-                let (a, b) = zone_in_source(p.start, p.end, full.data.len(), source.0.len());
+                let (a, b) = super::zone_in_source(p.start, p.end, full.data.len(), source.0.len());
                 let name = if p.name.is_empty() {
                     format!("Pad {}", pad + 1)
                 } else {
@@ -774,19 +763,6 @@ mod tests {
         assert_eq!(pads_label(&[4, 5, 6, 7]), "pads 5 à 8");
         assert_eq!(pads_label(&[7, 6, 5, 4]), "pads 5 à 8");
         assert_eq!(pads_label(&[4, 6, 7, 8]), "pads 5, 7, 8 et 9");
-    }
-
-    #[test]
-    fn zone_du_pad_dans_le_son_d_origine() {
-        // Son préparé à 40 kHz, d'origine à 44,1 kHz : même durée, positions proportionnelles.
-        assert_eq!(zone_in_source(0, 40_000, 40_000, 44_100), (0, 44_100));
-        assert_eq!(
-            zone_in_source(10_000, 20_000, 40_000, 44_100),
-            (11_025, 22_050)
-        );
-        // Fin au-delà du son : bornée.
-        assert_eq!(zone_in_source(0, 50_000, 40_000, 44_100), (0, 44_100));
-        assert_eq!(zone_in_source(0, 10, 0, 10), (0, 0));
     }
 
     #[test]
