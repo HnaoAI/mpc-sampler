@@ -422,6 +422,84 @@ fn tempo_prior(bpm: f32) -> f32 {
     (-0.5 * octaves.powi(2)).exp()
 }
 
+/// Un repère de la grille des temps posée sur un son.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BeatMark {
+    /// Position en échantillons.
+    pub pos: usize,
+    /// Numéro du temps compté depuis le repère « 1 » (0 = le « 1 », négatif avant).
+    pub beat: i64,
+}
+
+impl BeatMark {
+    /// Premier temps d'une mesure à 4 temps.
+    pub fn is_bar(&self) -> bool {
+        self.beat.rem_euclid(4) == 0
+    }
+
+    /// Numéro de la mesure (1 pour celle qui commence au repère « 1 », 0 et moins avant).
+    pub fn bar(&self) -> i64 {
+        self.beat.div_euclid(4) + 1
+    }
+}
+
+/// Temps entre `from` et `to` (échantillons, `to` exclu) d'une grille au tempo `bpm` dont le
+/// « 1 » est à `anchor`. La grille continue avant le « 1 » (numéros négatifs). Vide si le
+/// tempo n'a pas de sens.
+pub fn beat_marks(
+    anchor: usize,
+    bpm: f32,
+    sample_rate: u32,
+    from: usize,
+    to: usize,
+) -> Vec<BeatMark> {
+    if !(bpm.is_finite() && (20.0..=400.0).contains(&bpm)) || sample_rate == 0 || from >= to {
+        return Vec::new();
+    }
+    let beat = 60.0 * sample_rate as f64 / bpm as f64;
+    let first = ((from as f64 - anchor as f64) / beat).ceil() as i64;
+    let mut out = Vec::new();
+    let mut n = first;
+    loop {
+        let pos = (anchor as f64 + n as f64 * beat).round();
+        if pos >= to as f64 {
+            break;
+        }
+        if pos >= from as f64 {
+            out.push(BeatMark {
+                pos: pos as usize,
+                beat: n,
+            });
+        }
+        n += 1;
+    }
+    out
+}
+
+/// Découpes « aux temps » (`every` = 1) ou « aux mesures » (`every` = 4) de la zone
+/// `start..end`, relatives à `start`. Ce qui précède le premier repère n'a sa propre tranche
+/// que s'il dure au moins un demi-temps (une levée) ; sinon il est laissé de côté.
+pub fn grid_cuts(
+    anchor: usize,
+    bpm: f32,
+    sample_rate: u32,
+    start: usize,
+    end: usize,
+    every: i64,
+) -> Vec<usize> {
+    let marks: Vec<usize> = beat_marks(anchor, bpm, sample_rate, start, end)
+        .into_iter()
+        .filter(|m| m.beat.rem_euclid(every.max(1)) == 0)
+        .map(|m| m.pos - start)
+        .collect();
+    let half_beat = (30.0 * sample_rate as f64 / bpm as f64) as usize;
+    match marks.first() {
+        Some(&f) if f >= half_beat => std::iter::once(0).chain(marks).collect(),
+        Some(_) => marks,
+        None => Vec::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -461,6 +539,33 @@ mod tests {
 
     fn close(a: f32, b: f32, tol: f32) -> bool {
         (a - b).abs() <= tol
+    }
+
+    #[test]
+    fn beat_marks_count_bars_from_anchor() {
+        // 120 BPM à 1000 Hz : un temps = 500 échantillons.
+        let m = beat_marks(1000, 120.0, 1000, 0, 4001);
+        let pos: Vec<usize> = m.iter().map(|b| b.pos).collect();
+        assert_eq!(pos, vec![0, 500, 1000, 1500, 2000, 2500, 3000, 3500, 4000]);
+        assert_eq!(m[2].beat, 0);
+        assert!(m[2].is_bar() && m[2].bar() == 1);
+        assert_eq!(m[0].beat, -2);
+        assert_eq!(m[0].bar(), 0);
+        assert!(m[6].is_bar() && m[6].bar() == 2);
+        assert!(!m[3].is_bar());
+        assert!(beat_marks(0, f32::NAN, 1000, 0, 100).is_empty());
+    }
+
+    #[test]
+    fn grid_cuts_keep_a_pickup_only_if_long_enough() {
+        // Zone 1000..5000, « 1 » à 1100 : 100 échantillons avant, moins d'un demi-temps.
+        assert_eq!(
+            grid_cuts(1100, 120.0, 1000, 1000, 5000, 1),
+            vec![100, 600, 1100, 1600, 2100, 2600, 3100, 3600]
+        );
+        assert_eq!(grid_cuts(1100, 120.0, 1000, 1000, 5000, 4), vec![100, 2100]);
+        // « 1 » à 1400 : la levée de 400 échantillons a sa tranche.
+        assert_eq!(grid_cuts(1400, 120.0, 1000, 1000, 3000, 4), vec![0, 400]);
     }
 
     #[test]

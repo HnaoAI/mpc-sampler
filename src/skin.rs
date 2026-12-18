@@ -174,6 +174,9 @@ pub struct Settings {
     pub colour_on: bool,
     #[serde(default)]
     pub machine: Machine,
+    /// Repères de temps et de mesure sur la forme d'onde (affichés par défaut).
+    #[serde(default = "yes")]
+    pub beat_grid: bool,
 }
 
 fn yes() -> bool {
@@ -186,6 +189,7 @@ impl Default for Settings {
             skin: Skin::default(),
             colour_on: true,
             machine: Machine::default(),
+            beat_grid: true,
         }
     }
 }

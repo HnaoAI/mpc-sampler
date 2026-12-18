@@ -75,6 +75,8 @@ struct Pad {
     path: Option<PathBuf>,
     /// Pastille de couleur devant le nom (stems : voix, batterie, basse, autres).
     tag: Option<Color32>,
+    /// Repère « 1 » de la grille des temps, déplacé à la main (sinon : premier coup de la zone).
+    beat_anchor: Option<usize>,
 }
 
 /// Tout ce qu'une opération peut changer, pour Annuler / Rétablir (Cmd+Z / Cmd+Maj+Z).
@@ -258,6 +260,9 @@ struct PadFile {
     end: usize,
     looping: bool,
     params: PadParams,
+    /// Repère « 1 » de la grille des temps, s'il a été déplacé à la main.
+    #[serde(default)]
+    beat_anchor: Option<usize>,
 }
 
 pub struct App {
@@ -291,6 +296,12 @@ pub struct App {
     loop_anchor: LoopAnchor,
     /// Premier coup après DÉBUT, mémorisé : (pad, son, début, fin) → position.
     first_hit: Option<(TempoKey, Option<usize>)>,
+    /// Repères de temps et de mesure sur la forme d'onde.
+    beat_grid: bool,
+    /// Premier coup de la zone, mémorisé pour la grille des temps (comme `first_hit`).
+    grid_hit: Option<(TempoKey, Option<usize>)>,
+    /// On est en train de glisser le repère « 1 » de la grille.
+    dragging_anchor: bool,
     rec_inputs: Vec<String>,
     rec_input: usize,
     rec_threshold: f32,
@@ -480,6 +491,9 @@ impl App {
             onset_sensitivity: 0.5,
             loop_anchor: LoopAnchor::default(),
             first_hit: None,
+            beat_grid: prefs.beat_grid,
+            grid_hit: None,
+            dragging_anchor: false,
             tempo: None,
             #[cfg(feature = "stems")]
             stems: stems_tab::StemsState::from_env(),
@@ -589,6 +603,7 @@ impl App {
         p.start = 0;
         p.end = full.data.len();
         p.looping = false;
+        p.beat_anchor = None;
         p.peaks = compute_peaks(&full.data);
         p.full = Some(full);
         self.apply_region(pad);
@@ -647,6 +662,7 @@ impl App {
             t.start = bounds[i];
             t.end = bounds[i + 1];
             t.looping = false;
+            t.beat_anchor = None;
             self.apply_region(target);
         }
         self.visible_rows = self.visible_rows.max(pad + n);
@@ -655,6 +671,53 @@ impl App {
             pad + 1,
             pad + n
         );
+    }
+
+    /// Grille des temps du pad : (repère « 1 », tempo, le tempo vient-il du son). Le tempo est
+    /// celui trouvé dans la zone (avec ×2 / ÷2), sinon celui du projet ; le « 1 » est le repère
+    /// déplacé à la main, sinon le premier coup après DÉBUT, sinon DÉBUT.
+    fn beat_grid_of(&mut self, pad: usize) -> Option<(usize, f32, bool)> {
+        let full = self.pads[pad].full.clone()?;
+        let (start, end) = (
+            self.pads[pad].start,
+            self.pads[pad].end.min(full.data.len()),
+        );
+        let sound = self.tempo.as_ref().and_then(|(k, est, factor)| {
+            (k.0 == pad && Arc::as_ptr(&full.data) as usize == k.1)
+                .then(|| est.map(|e| e.bpm * factor))
+                .flatten()
+        });
+        let anchor = match self.pads[pad].beat_anchor {
+            Some(a) => a.min(full.data.len()),
+            None => {
+                let key = (pad, Arc::as_ptr(&full.data) as usize, start, end);
+                if self.grid_hit.is_none_or(|(k, _)| k != key) {
+                    let hit = (start < end)
+                        .then(|| tempo::first_hit(&full.data[start..end], self.sample_rate))
+                        .flatten()
+                        .map(|h| start + h);
+                    self.grid_hit = Some((key, hit));
+                }
+                self.grid_hit.and_then(|(_, h)| h).unwrap_or(start)
+            }
+        };
+        Some((anchor, sound.unwrap_or(self.bpm), sound.is_some()))
+    }
+
+    /// Découpe la zone du pad sélectionné sur la grille des temps (`every` = 1 : chaque temps,
+    /// 4 : chaque mesure).
+    fn chop_on_grid(&mut self, every: i64) {
+        let pad = self.selected;
+        let Some((anchor, bpm, _)) = self.beat_grid_of(pad) else {
+            return;
+        };
+        let (start, end) = (self.pads[pad].start, self.pads[pad].end);
+        let cuts = tempo::grid_cuts(anchor, bpm, self.sample_rate, start, end, every);
+        if cuts.is_empty() {
+            self.status = "Aucun repère dans la zone : élargis DÉBUT–FIN".into();
+            return;
+        }
+        self.chop(cuts);
     }
 
     /// « ⧉ Copier la zone » : copie le son du pad sur le premier pad vide, en ne gardant que ce
@@ -1045,6 +1108,7 @@ impl App {
                 end: p.end,
                 looping: p.looping,
                 params: p.params,
+                beat_anchor: p.beat_anchor,
             });
         }
         let project = ProjectFile {
@@ -1146,6 +1210,7 @@ impl App {
             p.solo = pf.solo;
             p.params = pf.params;
             p.looping = pf.looping;
+            p.beat_anchor = pf.beat_anchor.filter(|&a| a < len);
             p.end = pf.end.min(len);
             p.start = pf.start.min(p.end.saturating_sub(1));
             if p.end <= p.start {
@@ -1218,6 +1283,7 @@ impl App {
         self.visible_rows = 8;
         self.editor_full = false;
         self.first_hit = None;
+        self.grid_hit = None;
         self.tempo = None;
         self.project_path = None;
         self.push_all();
@@ -2084,6 +2150,21 @@ impl App {
                 }
             }
             ui.add(egui::Slider::new(&mut self.onset_sensitivity, 0.0..=1.0).text("sensibilité"));
+            ui.separator();
+            if ui
+                .button("✂ Aux temps")
+                .on_hover_text("Une tranche par temps, sur les repères bleus de la forme d'onde")
+                .clicked()
+            {
+                self.chop_on_grid(1);
+            }
+            if ui
+                .button("✂ Aux mesures")
+                .on_hover_text("Une tranche par mesure (4 temps), sur les repères numérotés")
+                .clicked()
+            {
+                self.chop_on_grid(4);
+            }
         });
     }
 
@@ -2326,6 +2407,9 @@ impl App {
             p.path = None;
             p.end = stretch::map_position(p.end, ratio).min(len);
             p.start = stretch::map_position(p.start, ratio).min(p.end.saturating_sub(1));
+            p.beat_anchor = p
+                .beat_anchor
+                .map(|a| stretch::map_position(a, ratio).min(len));
             self.apply_region(j);
             count += 1;
         }
@@ -2435,6 +2519,52 @@ impl App {
         });
     }
 
+    /// Ligne « Repères » au-dessus de la forme d'onde : afficher la grille des temps, son tempo,
+    /// d'où part le « 1 » et le bouton pour le recaler sur le premier coup.
+    fn beat_grid_row(&mut self, ui: &mut egui::Ui, pad: usize) {
+        ui.horizontal(|ui| {
+            if ui
+                .checkbox(&mut self.beat_grid, "Repères temps et mesures")
+                .on_hover_text(
+                    "Traits fins sur chaque temps, traits épais numérotés sur chaque mesure \
+                     (4 temps)",
+                )
+                .changed()
+            {
+                self.save_prefs();
+            }
+            if !self.beat_grid {
+                return;
+            }
+            let Some((_, bpm, from_sound)) = self.beat_grid_of(pad) else {
+                return;
+            };
+            let source = if from_sound {
+                "tempo du son"
+            } else {
+                "tempo du projet : le son n'en a pas"
+            };
+            ui.label(egui::RichText::new(format!("· {bpm:.1} BPM ({source})")).weak());
+            let moved = self.pads[pad].beat_anchor.is_some();
+            ui.label(
+                egui::RichText::new(if moved {
+                    "· « 1 » placé à la main"
+                } else {
+                    "· « 1 » sur le premier coup"
+                })
+                .weak(),
+            );
+            if moved
+                && ui
+                    .button("⟲ Recaler")
+                    .on_hover_text("Remet le « 1 » sur le premier coup après DÉBUT")
+                    .clicked()
+            {
+                self.pads[pad].beat_anchor = None;
+            }
+        });
+    }
+
     fn waveform_ui(&mut self, ui: &mut egui::Ui) {
         let pad = self.selected;
         let full = self.pads[pad].full.clone();
@@ -2489,6 +2619,7 @@ impl App {
                         .small(),
                 );
             });
+            self.beat_grid_row(ui, pad);
         }
         let (max, below) = if self.editor_full {
             // Place pour les touches PLAY / STOP d'écoute sous la forme d'onde.
@@ -2603,6 +2734,50 @@ impl App {
             mid,
             Stroke::new(1.0, Color32::from_gray(45)),
         );
+        // Repères de temps (traits fins) et de mesure (traits épais numérotés).
+        let grid = if self.beat_grid {
+            self.beat_grid_of(pad)
+        } else {
+            None
+        };
+        let mut anchor_x = None;
+        if let Some((anchor, bpm, _)) = grid {
+            let a = view.start.max(0.0) as usize;
+            let b = ((view.start + view.span).ceil() as usize + 1).min(len + 1);
+            let beat_px = (60.0 * self.sample_rate as f64 / bpm as f64 / view.span * w) as f32;
+            let blue = Color32::from_rgb(110, 170, 255);
+            for m in tempo::beat_marks(anchor, bpm, self.sample_rate, a, b) {
+                let x = x_of(m.pos as f64);
+                if m.is_bar() {
+                    let alpha = if m.beat < 0 { 90 } else { 200 };
+                    painter.vline(
+                        x,
+                        rect.y_range(),
+                        Stroke::new(1.5, Color32::from_rgba_unmultiplied(110, 170, 255, alpha)),
+                    );
+                    if m.beat >= 0 && beat_px * 4.0 >= 18.0 {
+                        let label = egui::pos2(x + 3.0, rect.bottom() - 3.0);
+                        painter.text(
+                            label,
+                            egui::Align2::LEFT_BOTTOM,
+                            m.bar().to_string(),
+                            egui::FontId::monospace(11.0),
+                            blue,
+                        );
+                    }
+                } else if beat_px >= 5.0 {
+                    painter.vline(
+                        x,
+                        rect.y_range(),
+                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(110, 170, 255, 90)),
+                    );
+                }
+            }
+            let x = x_of(anchor as f64);
+            if rect.x_range().contains(x) {
+                anchor_x = Some(x);
+            }
+        }
         // Zones hors lecture assombries, marqueurs
         let (xs, xe) = (x_of(start as f64), x_of(end as f64));
         let clip = |x: f32| x.clamp(rect.left(), rect.right());
@@ -2642,6 +2817,25 @@ impl App {
                 red,
             );
         }
+        // Poignée du repère « 1 » : un triangle jaune en bas, à glisser.
+        let yellow = Color32::from_rgb(250, 210, 60);
+        if let Some(x) = anchor_x {
+            let y = rect.bottom();
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    egui::pos2(x - 7.0, y),
+                    egui::pos2(x + 7.0, y),
+                    egui::pos2(x, y - 12.0),
+                ],
+                yellow,
+                Stroke::NONE,
+            ));
+            painter.vline(
+                x,
+                rect.y_range(),
+                Stroke::new(1.0, yellow.gamma_multiply(0.6)),
+            );
+        }
         // Tête de lecture : un trait blanc suit le son pendant qu'il joue.
         let play = self.pad_pos[pad].load(Ordering::Relaxed);
         if play > 0 {
@@ -2654,8 +2848,20 @@ impl App {
             // Le son vient d'être déclenché : on redessine jusqu'à ce que la tête apparaisse.
             ui.ctx().request_repaint();
         }
-        // Glisser : déplace le marqueur le plus proche du pointeur.
-        if let Some(pos) = resp.interact_pointer_pos() {
+        // Glisser la poignée jaune (en bas) : déplace le repère « 1 » de la grille.
+        if resp.drag_started() || resp.clicked() {
+            let origin = ui.input(|i| i.pointer.press_origin());
+            self.dragging_anchor = matches!((origin, anchor_x), (Some(o), Some(x))
+                if (o.x - x).abs() <= 8.0 && o.y >= rect.bottom() - 22.0);
+        }
+        if self.dragging_anchor {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                self.pads[pad].beat_anchor = Some(i_of(pos.x).min(len.saturating_sub(1)));
+            }
+            if !resp.dragged() {
+                self.dragging_anchor = false;
+            }
+        } else if let Some(pos) = resp.interact_pointer_pos() {
             if resp.dragged() || resp.clicked() {
                 let i = i_of(pos.x);
                 let min_len = (self.sample_rate as usize / 200).max(1); // 5 ms minimum
@@ -2668,9 +2874,12 @@ impl App {
                 self.apply_region(pad);
             }
         }
-        resp.on_hover_text(
-            "Glissez pour déplacer le marqueur DÉBUT (vert) ou FIN (rouge) le plus proche",
-        );
+        resp.on_hover_text(if anchor_x.is_some() {
+            "Glissez pour déplacer le marqueur DÉBUT (vert) ou FIN (rouge) le plus proche. \
+             La poignée jaune en bas déplace le repère « 1 » de la grille des temps."
+        } else {
+            "Glissez pour déplacer le marqueur DÉBUT (vert) ou FIN (rouge) le plus proche"
+        });
         // Barre de défilement quand on a zoomé : la partie claire est la partie visible.
         if view.span < len as f64 {
             let (bar, bresp) =
@@ -3470,6 +3679,7 @@ impl App {
             skin: self.skin,
             colour_on: self.colour_on,
             machine: self.machine,
+            beat_grid: self.beat_grid,
         }
         .save();
     }
@@ -4253,6 +4463,47 @@ mod tests {
         // Fin au-delà du son : bornée.
         assert_eq!(zone_in_source(0, 50_000, 40_000, 44_100), (0, 44_100));
         assert_eq!(zone_in_source(0, 10, 0, 10), (0, 0));
+    }
+
+    /// « ✂ Aux mesures » / « ✂ Aux temps » : les tranches suivent la grille, et le « 1 »
+    /// déplacé à la main est gardé dans le projet.
+    #[test]
+    fn chop_on_grid_follows_beats_and_anchor_is_saved() {
+        let mut app = App::new(None, egui::Context::default()).unwrap();
+        for i in 0..NUM_PADS {
+            app.clear_pad(i);
+        }
+        app.bpm = 120.0;
+        let sr = app.sample_rate as usize;
+        // 4 mesures de silence : pas de tempo dans le son, la grille prend celui du projet.
+        app.set_source(0, "silence".into(), vec![0.0; sr * 8], sr as u32);
+        app.selected = 0;
+        let len = app.pads[0].end;
+        let (anchor, bpm, from_sound) = app.beat_grid_of(0).unwrap();
+        assert_eq!((anchor, bpm, from_sound), (0, 120.0, false));
+        app.chop_on_grid(4);
+        let bar = 2 * sr;
+        for i in 0..4 {
+            assert!(app.pads[i].start.abs_diff(i * bar) <= 1, "pad {i}");
+        }
+        assert_eq!(app.pads[3].end, len);
+        // « 1 » déplacé d'un temps : une levée d'un temps a sa tranche.
+        app.set_source(0, "silence".into(), vec![0.0; sr * 8], sr as u32);
+        app.pads[0].beat_anchor = Some(sr / 2);
+        app.chop_on_grid(4);
+        assert_eq!(app.pads[0].start, 0);
+        assert!(app.pads[1].start.abs_diff(sr / 2) <= 1);
+        // Sauvegarde / ouverture.
+        app.set_source(0, "silence".into(), vec![0.0; sr * 8], sr as u32);
+        app.pads[0].beat_anchor = Some(1234);
+        let dir = std::env::temp_dir().join(format!("grille-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("p.mpcproj");
+        app.save_project(&path);
+        let mut other = App::new(None, egui::Context::default()).unwrap();
+        other.open_project(&path);
+        assert_eq!(other.pads[0].beat_anchor, Some(1234));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// « Copier la zone » : la copie ne garde que DÉBUT..FIN, l'original ne bouge pas.
