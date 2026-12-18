@@ -4331,6 +4331,13 @@ fn help_results_ui(
 mod tests {
     use super::*;
 
+    /// Les tests qui ouvrent la sortie audio (App::new) passent un par un : sur les runners
+    /// macOS, CoreAudio refuse d'ouvrir plusieurs sorties en même temps (OSStatus « !obj »).
+    fn audio_lock() -> std::sync::MutexGuard<'static, ()> {
+        static AUDIO: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        AUDIO.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     #[test]
     fn wave_zoom_keeps_the_point_under_the_pointer_and_stays_inside_the_sound() {
         let mut v = WaveView::default();
@@ -4416,6 +4423,7 @@ mod tests {
     #[test]
     #[ignore]
     fn stretch_to_project_follows_slices_and_undoes() {
+        let _audio = audio_lock();
         let mut app = App::new(None, egui::Context::default()).unwrap();
         // Un clic toutes les 0,5 s pendant 8 s : 120 BPM.
         let sr = 44_100;
@@ -4469,6 +4477,7 @@ mod tests {
     /// déplacé à la main est gardé dans le projet.
     #[test]
     fn chop_on_grid_follows_beats_and_anchor_is_saved() {
+        let _audio = audio_lock();
         let mut app = App::new(None, egui::Context::default()).unwrap();
         for i in 0..NUM_PADS {
             app.clear_pad(i);
@@ -4500,6 +4509,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("p.mpcproj");
         app.save_project(&path);
+        // Une seule sortie audio ouverte à la fois : on ferme la première app avant la seconde.
+        drop(app);
         let mut other = App::new(None, egui::Context::default()).unwrap();
         other.open_project(&path);
         assert_eq!(other.pads[0].beat_anchor, Some(1234));
@@ -4509,6 +4520,7 @@ mod tests {
     /// « Copier la zone » : la copie ne garde que DÉBUT..FIN, l'original ne bouge pas.
     #[test]
     fn copy_zone_keeps_only_between_markers() {
+        let _audio = audio_lock();
         let mut app = App::new(None, egui::Context::default()).unwrap();
         for i in 0..NUM_PADS {
             app.clear_pad(i);
@@ -4551,6 +4563,7 @@ mod tests {
     #[test]
     #[ignore]
     fn project_save_and_open_restore_everything() {
+        let _audio = audio_lock();
         let mut app = App::new(None, egui::Context::default()).unwrap();
         let dir = std::env::temp_dir().join("mpc-sampler-proj-test");
         let _ = std::fs::remove_dir_all(&dir);
