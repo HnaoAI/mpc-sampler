@@ -63,7 +63,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.add_space(12.0);
-                        skin::lcd(ui, &self.lcd_lines());
+                        skin::lcd(ui, self.skin, &self.lcd_lines());
                     });
                     ui.add_space(6.0);
                     self.transport_keys(ui);
@@ -95,6 +95,24 @@ impl App {
                                     .clicked()
                                 {
                                     self.help_open = !self.help_open;
+                                }
+                                let twin = self.skin.light_dark_twin();
+                                let label = if twin.is_light() {
+                                    "Thème clair"
+                                } else {
+                                    "Thème sombre"
+                                };
+                                if ui
+                                    .button(label)
+                                    .on_hover_text(format!(
+                                        "Passer au skin « {} » (Fichier ▸ Skin pour les autres)",
+                                        twin.label()
+                                    ))
+                                    .clicked()
+                                {
+                                    self.skin = twin;
+                                    twin.apply(ui.ctx());
+                                    self.save_prefs();
                                 }
                                 ui.menu_button("☰ Fichier", |ui| self.file_menu(ui))
                                     .response
@@ -191,7 +209,7 @@ impl App {
         let skin = self.skin;
         let clicked = egui::Frame::new()
             .fill(pal.well)
-            .corner_radius(CornerRadius::same(6))
+            .corner_radius(CornerRadius::same(pal.radius))
             .inner_margin(egui::Margin::symmetric(6, 0))
             .show(ui, |ui| super::mixer::mixer_key(ui, skin))
             .inner

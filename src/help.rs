@@ -43,7 +43,7 @@ Un kit de batterie acoustique est déjà chargé : chaque ligne du séquenceur e
     Chapter {
         title: "2. L'écran et le transport",
         body: "# L'écran en un coup d'œil
-- En haut, une seule barre : l'écran LCD, les touches REC / STOP / PLAY / PAUSE, la molette de vélocité, la touche TABLE DE MIXAGE, le tempo, le swing et la machine. Tout à droite : la version, « ☰ Fichier » (Nouveau, Ouvrir, Enregistrer, Charger un kit, Exporter l'audio, Grille texte, Skin) et « ❓ Aide ».
+- En haut, une seule barre : l'écran LCD, les touches REC / STOP / PLAY / PAUSE, la molette de vélocité, la touche TABLE DE MIXAGE, le tempo, le swing et la machine. Tout à droite : la version, « ☰ Fichier » (Nouveau, Ouvrir, Enregistrer, Charger un kit, Exporter l'audio, Grille texte, Skin), « Thème clair / sombre » et « ❓ Aide ».
 - Au milieu : la barre de la séquence et la grille.
 - En bas : le panneau du sample (forme d'onde en grand), avec les onglets Enregistrer, Song, MIDI et Stems.
 - À gauche : la bibliothèque (sons, kits, projets), décrite plus bas.
@@ -337,7 +337,10 @@ Choisis une sortie MIDI : la séquence y est envoyée pendant la lecture, avec l
     Chapter {
         title: "14. Skins, réglages et mises à jour",
         body: "# Skins
-Menu « ☰ Fichier › 🎨 Skin » : « Gris anthracite », « Noir » ou « Clair ». Le skin, la machine et la case Couleur sont gardés d'un lancement à l'autre.
+- Le skin de départ est « Papier anthracite » : fond gris anthracite, traits nets, angles droits, police à chasse fixe et accent orange (coups accentués, tête de lecture, sélection).
+- Le bouton « Thème clair » en haut à droite, à côté de « ❓ Aide », passe à « Papier clair » (fond blanc cassé, traits noirs). Il devient alors « Thème sombre » pour revenir au gris anthracite.
+- Menu « ☰ Fichier › 🎨 Skin » : « Papier anthracite », « Papier clair », « Gris anthracite », « Noir » ou « Clair ».
+- Le skin, la machine et la case Couleur sont gardés d'un lancement à l'autre.
 
 # Mises à jour
 - La version installée est affichée en haut à droite.

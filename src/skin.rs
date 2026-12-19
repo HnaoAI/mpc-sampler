@@ -1,6 +1,7 @@
 //! Habillage de la fenêtre (« skins ») et gros boutons de transport façon MPC.
 //!
-//! Deux skins : gris anthracite et noir. Le choix est gardé dans un petit fichier de
+//! Skins : « Papier » (gris anthracite et sa version claire : traits nets, angles droits,
+//! police à chasse fixe, accent orange), gris anthracite, noir et clair. Le choix est gardé dans un petit fichier de
 //! réglages (`~/Library/Application Support/MPC Sampler/reglages.json` sur Mac,
 //! `~/.config/mpc-sampler/reglages.json` ailleurs).
 
@@ -13,7 +14,11 @@ use crate::machine::Machine;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Skin {
+    /// Design « Papier » en gris anthracite : traits clairs, angles droits, accent orange.
     #[default]
+    Papier,
+    /// Design « Papier » clair : fond blanc cassé, traits noirs.
+    PapierClair,
     Anthracite,
     Noir,
     /// Clair, façon boîtier beige des machines de la fin des années 80.
@@ -40,17 +45,54 @@ pub struct Palette {
     pub key_icon: Color32,
     pub text: Color32,
     pub text_dim: Color32,
+    /// Couleur d'accent (arcs des boutons, sélection, coups accentués).
+    pub accent: Color32,
+    /// Encre des traits (design Papier) : contours, notes posées.
+    pub ink: Color32,
+    /// Arrondi des cadres, en pixels (0 = angles droits).
+    pub radius: u8,
+    /// Écran LCD : fond et texte.
+    pub lcd_bg: Color32,
+    pub lcd_text: Color32,
 }
 
+const ORANGE: Color32 = Color32::from_rgb(235, 120, 30);
+const PAPER_ORANGE: Color32 = Color32::from_rgb(0xff, 0x5a, 0x1f);
+const LCD_GREEN: Color32 = Color32::from_rgb(0x9f, 0xb3, 0x6a);
+const LCD_GREEN_TEXT: Color32 = Color32::from_rgb(0x1d, 0x26, 0x10);
+
 impl Skin {
-    pub const ALL: [Skin; 3] = [Skin::Anthracite, Skin::Noir, Skin::Clair];
+    pub const ALL: [Skin; 5] = [
+        Skin::Papier,
+        Skin::PapierClair,
+        Skin::Anthracite,
+        Skin::Noir,
+        Skin::Clair,
+    ];
 
     pub fn is_light(self) -> bool {
-        self == Skin::Clair
+        matches!(self, Skin::Clair | Skin::PapierClair)
+    }
+
+    /// Design « Papier » : traits nets, angles droits, police à chasse fixe.
+    pub fn is_paper(self) -> bool {
+        matches!(self, Skin::Papier | Skin::PapierClair)
+    }
+
+    /// Le même design en clair (ou en sombre) : pour le bouton « Thème clair / sombre ».
+    pub fn light_dark_twin(self) -> Skin {
+        match self {
+            Skin::Papier => Skin::PapierClair,
+            Skin::PapierClair => Skin::Papier,
+            Skin::Anthracite | Skin::Noir => Skin::Clair,
+            Skin::Clair => Skin::Anthracite,
+        }
     }
 
     pub fn label(self) -> &'static str {
         match self {
+            Skin::Papier => "Papier anthracite",
+            Skin::PapierClair => "Papier clair",
             Skin::Anthracite => "Gris anthracite",
             Skin::Noir => "Noir",
             Skin::Clair => "Clair",
@@ -59,6 +101,44 @@ impl Skin {
 
     pub fn palette(self) -> Palette {
         match self {
+            Skin::Papier => Palette {
+                bg: Color32::from_rgb(0x2b, 0x2d, 0x31),
+                deck: Color32::from_rgb(0x2b, 0x2d, 0x31),
+                well: Color32::from_rgb(0x23, 0x24, 0x27),
+                cell: Color32::from_rgb(0x36, 0x39, 0x3e),
+                cell_alt: Color32::from_rgb(0x41, 0x44, 0x4a),
+                widget: Color32::from_rgb(0x36, 0x39, 0x3e),
+                widget_hover: Color32::from_rgb(0x45, 0x48, 0x4e),
+                key_top: Color32::from_rgb(0x36, 0x39, 0x3e),
+                key_bottom: Color32::from_rgb(0x36, 0x39, 0x3e),
+                key_icon: Color32::from_rgb(0xec, 0xeb, 0xe6),
+                text: Color32::from_rgb(0xec, 0xeb, 0xe6),
+                text_dim: Color32::from_rgb(0x8b, 0x8d, 0x93),
+                accent: PAPER_ORANGE,
+                ink: Color32::from_rgb(0xec, 0xeb, 0xe6),
+                radius: 0,
+                lcd_bg: Color32::from_rgb(0x1c, 0x1d, 0x20),
+                lcd_text: PAPER_ORANGE,
+            },
+            Skin::PapierClair => Palette {
+                bg: Color32::from_rgb(0xef, 0xed, 0xe7),
+                deck: Color32::from_rgb(0xef, 0xed, 0xe7),
+                well: Color32::from_rgb(0xf7, 0xf6, 0xf2),
+                cell: Color32::WHITE,
+                cell_alt: Color32::from_rgb(0xe8, 0xe5, 0xdc),
+                widget: Color32::WHITE,
+                widget_hover: Color32::from_rgb(0xf2, 0xef, 0xe8),
+                key_top: Color32::WHITE,
+                key_bottom: Color32::WHITE,
+                key_icon: Color32::from_gray(0x11),
+                text: Color32::from_gray(0x11),
+                text_dim: Color32::from_rgb(0x8a, 0x87, 0x7e),
+                accent: PAPER_ORANGE,
+                ink: Color32::from_gray(0x11),
+                radius: 0,
+                lcd_bg: Color32::from_gray(0x11),
+                lcd_text: PAPER_ORANGE,
+            },
             Skin::Anthracite => Palette {
                 bg: Color32::from_rgb(0x2f, 0x32, 0x35),
                 deck: Color32::from_rgb(0x45, 0x49, 0x4e),
@@ -72,6 +152,11 @@ impl Skin {
                 key_icon: Color32::from_rgb(0x33, 0x33, 0x33),
                 text: Color32::from_gray(0xe6),
                 text_dim: Color32::from_rgb(0xa8, 0xad, 0xb2),
+                accent: ORANGE,
+                ink: Color32::from_gray(0xe6),
+                radius: 6,
+                lcd_bg: LCD_GREEN,
+                lcd_text: LCD_GREEN_TEXT,
             },
             Skin::Noir => Palette {
                 bg: Color32::from_rgb(0x0b, 0x0b, 0x0c),
@@ -86,6 +171,11 @@ impl Skin {
                 key_icon: Color32::from_gray(0xdd),
                 text: Color32::from_gray(0xe8),
                 text_dim: Color32::from_rgb(0x8a, 0x8a, 0x8e),
+                accent: ORANGE,
+                ink: Color32::from_gray(0xe8),
+                radius: 6,
+                lcd_bg: LCD_GREEN,
+                lcd_text: LCD_GREEN_TEXT,
             },
             Skin::Clair => Palette {
                 bg: Color32::from_rgb(0xe9, 0xe6, 0xdf),
@@ -100,6 +190,11 @@ impl Skin {
                 key_icon: Color32::from_rgb(0x33, 0x33, 0x33),
                 text: Color32::from_gray(0x22),
                 text_dim: Color32::from_rgb(0x6a, 0x66, 0x5e),
+                accent: ORANGE,
+                ink: Color32::from_gray(0x22),
+                radius: 6,
+                lcd_bg: LCD_GREEN,
+                lcd_text: LCD_GREEN_TEXT,
             },
         }
     }
@@ -130,6 +225,34 @@ impl Skin {
         v.widgets.open.weak_bg_fill = p.widget_hover;
         v.selection.bg_fill = Color32::from_rgb(0xd0, 0x6a, 0x1e);
         v.selection.stroke = Stroke::new(1.0, Color32::WHITE);
+        if self.is_paper() {
+            // Angles droits et contours nets à l'encre.
+            let square = CornerRadius::ZERO;
+            let line = p.ink.gamma_multiply(0.35);
+            for w in [
+                &mut v.widgets.noninteractive,
+                &mut v.widgets.inactive,
+                &mut v.widgets.hovered,
+                &mut v.widgets.active,
+                &mut v.widgets.open,
+            ] {
+                w.corner_radius = square;
+                w.expansion = 0.0;
+            }
+            v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, line);
+            v.widgets.inactive.bg_stroke = Stroke::new(1.0, line);
+            v.widgets.hovered.bg_stroke = Stroke::new(1.5, p.ink);
+            v.widgets.active.bg_stroke = Stroke::new(1.5, p.ink);
+            v.widgets.open.bg_stroke = Stroke::new(1.5, p.ink);
+            v.window_corner_radius = square;
+            v.menu_corner_radius = square;
+            v.window_stroke = Stroke::new(1.5, p.ink);
+            v.window_shadow = egui::Shadow::NONE;
+            v.popup_shadow = egui::Shadow::NONE;
+            v.selection.bg_fill = p.accent;
+            v.selection.stroke = Stroke::new(1.0, if self.is_light() { p.ink } else { p.bg });
+            v.hyperlink_color = p.accent;
+        }
         // Les deux thèmes reçoivent le skin et le thème est forcé : sinon eframe suit le thème du
         // Mac au démarrage et le skin choisi disparaît.
         ctx.set_theme(if self.is_light() {
@@ -139,6 +262,20 @@ impl Skin {
         });
         ctx.set_visuals_of(egui::Theme::Dark, v.clone());
         ctx.set_visuals_of(egui::Theme::Light, v);
+        // Police : à chasse fixe partout pour le design Papier, celle d'egui sinon.
+        let paper = self.is_paper();
+        ctx.all_styles_mut(|style| {
+            let defaults = egui::Style::default().text_styles;
+            for (ts, font) in style.text_styles.iter_mut() {
+                let size = defaults.get(ts).map_or(font.size, |f| f.size);
+                // Un peu plus petite : la chasse fixe est plus large que la police d'egui.
+                *font = if paper {
+                    egui::FontId::monospace((size * 0.9).round())
+                } else {
+                    defaults.get(ts).cloned().unwrap_or_else(|| font.clone())
+                };
+            }
+        });
     }
 
     /// Dossier des réglages de l'app (et de la sauvegarde automatique).
@@ -269,6 +406,10 @@ pub fn transport_key(
     let size = Vec2::new(KEY_SIZE.x, led_h + KEY_SIZE.y + 4.0 + label_h);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let painter = ui.painter_at(rect.expand(2.0));
+    if skin.is_paper() {
+        paper_transport_key(&painter, &p, rect, &resp, key, lit, led_h, label_h);
+        return resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
     // LED
     let led_c = egui::pos2(rect.center().x, rect.top() + 6.0);
     let on = key.led();
@@ -362,31 +503,93 @@ pub fn transport_key(
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Petit écran LCD vert façon MPC60.
-pub fn lcd(ui: &mut egui::Ui, lines: &[String]) {
+/// Touche de transport du design Papier : un rond tracé à l'encre, plein quand il est allumé.
+#[allow(clippy::too_many_arguments)]
+fn paper_transport_key(
+    painter: &egui::Painter,
+    p: &Palette,
+    rect: egui::Rect,
+    resp: &egui::Response,
+    key: TransportKey,
+    lit: bool,
+    led_h: f32,
+    label_h: f32,
+) {
+    let c = egui::pos2(rect.center().x, rect.top() + led_h + KEY_SIZE.y / 2.0 - 2.0);
+    let r = 27.0;
+    let pressed = resp.is_pointer_button_down_on();
+    let (fill, icon) = if lit || pressed {
+        (p.ink, p.bg)
+    } else if resp.hovered() {
+        (p.widget_hover, p.ink)
+    } else {
+        (p.key_top, p.ink)
+    };
+    painter.circle(c, r, fill, Stroke::new(1.5, p.ink));
+    match key {
+        TransportKey::Rec => {
+            painter.circle_filled(c, 7.5, p.accent);
+        }
+        TransportKey::Stop => {
+            painter.rect_filled(
+                egui::Rect::from_center_size(c, Vec2::splat(13.0)),
+                0.0,
+                icon,
+            );
+        }
+        TransportKey::Play => {
+            let pts = vec![
+                c + Vec2::new(-5.0, -8.0),
+                c + Vec2::new(9.0, 0.0),
+                c + Vec2::new(-5.0, 8.0),
+            ];
+            painter.add(egui::Shape::convex_polygon(pts, icon, Stroke::NONE));
+        }
+        TransportKey::Pause => {
+            for dx in [-4.5, 4.5] {
+                painter.rect_filled(
+                    egui::Rect::from_center_size(c + Vec2::new(dx, 0.0), Vec2::new(4.5, 15.0)),
+                    0.0,
+                    icon,
+                );
+            }
+        }
+    }
+    painter.text(
+        egui::pos2(rect.center().x, rect.bottom() - label_h / 2.0 + 1.0),
+        egui::Align2::CENTER_CENTER,
+        key.label(),
+        egui::FontId::monospace(11.0),
+        if lit { p.text } else { p.text_dim },
+    );
+}
+
+/// Petit écran LCD : vert façon MPC60, ou noir à lettres orange pour le design Papier.
+pub fn lcd(ui: &mut egui::Ui, skin: Skin, lines: &[String]) {
+    let p = skin.palette();
     let font = egui::FontId::monospace(13.0);
     let line_h = 17.0;
     let size = Vec2::new(214.0, 14.0 + line_h * lines.len() as f32);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(
-        rect,
-        CornerRadius::same(3),
-        Color32::from_rgb(0x9f, 0xb3, 0x6a),
-    );
-    painter.rect_stroke(
-        rect,
-        CornerRadius::same(3),
-        Stroke::new(2.0, Color32::from_black_alpha(90)),
-        egui::StrokeKind::Inside,
-    );
+    let paper = skin.is_paper();
+    let r = CornerRadius::same(if paper { 0 } else { 3 });
+    painter.rect_filled(rect, r, p.lcd_bg);
+    if !paper {
+        painter.rect_stroke(
+            rect,
+            r,
+            Stroke::new(2.0, Color32::from_black_alpha(90)),
+            egui::StrokeKind::Inside,
+        );
+    }
     for (i, l) in lines.iter().enumerate() {
         painter.text(
             egui::pos2(rect.left() + 10.0, rect.top() + 7.0 + line_h * i as f32),
             egui::Align2::LEFT_TOP,
             l,
             font.clone(),
-            Color32::from_rgb(0x1d, 0x26, 0x10),
+            p.lcd_text,
         );
     }
 }
@@ -471,18 +674,24 @@ pub fn velocity_knob(
     let pts: Vec<egui::Pos2> = (0..=steps)
         .map(|i| at(a0 + (angle_of(v) - a0) * i as f32 / steps as f32, r + 1.0))
         .collect();
-    painter.add(egui::Shape::line(
-        pts,
-        Stroke::new(3.0, Color32::from_rgb(235, 120, 30)),
-    ));
+    painter.add(egui::Shape::line(pts, Stroke::new(3.0, p.accent)));
     // Bouton
     let hot = resp.hovered() || resp.dragged();
-    painter.circle_filled(center, r - 2.0, if hot { p.key_top } else { p.key_bottom });
-    painter.circle_stroke(
-        center,
-        r - 2.0,
-        Stroke::new(1.0, Color32::from_black_alpha(90)),
-    );
+    if skin.is_paper() {
+        painter.circle(
+            center,
+            r - 2.0,
+            if hot { p.widget_hover } else { p.key_top },
+            Stroke::new(1.5, p.ink),
+        );
+    } else {
+        painter.circle_filled(center, r - 2.0, if hot { p.key_top } else { p.key_bottom });
+        painter.circle_stroke(
+            center,
+            r - 2.0,
+            Stroke::new(1.0, Color32::from_black_alpha(90)),
+        );
+    }
     painter.line_segment(
         [at(angle_of(v), 8.0), at(angle_of(v), r - 5.0)],
         Stroke::new(3.0, p.key_icon),
@@ -609,7 +818,7 @@ pub fn track_volume_knob(
     } else if *gain > 1.0 + 1e-3 {
         Color32::from_rgb(230, 70, 50)
     } else {
-        Color32::from_rgb(235, 120, 30)
+        p.accent
     };
     // Piste de l'arc, puis la valeur.
     let arc = |from: f32, to: f32| -> Vec<egui::Pos2> {
@@ -626,6 +835,9 @@ pub fn track_volume_knob(
     painter.circle_filled(at(a0 + sweep * unity, r + 1.5), 1.0, p.text_dim);
     let hot = resp.hovered() || resp.dragged();
     painter.circle_filled(center, r - 3.0, if hot { p.key_top } else { p.key_bottom });
+    if skin.is_paper() {
+        painter.circle_stroke(center, r - 3.0, Stroke::new(1.0, p.ink));
+    }
     painter.line_segment(
         [at(a0 + sweep * t, 1.5), at(a0 + sweep * t, r - 3.5)],
         Stroke::new(1.6, if dimmed { p.text_dim } else { p.key_icon }),
@@ -656,5 +868,30 @@ mod track_vol_tests {
         assert_eq!(track_vol_label(0.0), "−∞ dB");
         assert_eq!(track_vol_label(1.0), "0 dB");
         assert_eq!(track_vol_label(0.5), "−6.0 dB");
+    }
+}
+
+#[cfg(test)]
+mod skin_tests {
+    use super::*;
+
+    #[test]
+    fn paper_skins_twin_and_default() {
+        assert_eq!(Skin::default(), Skin::Papier);
+        assert_eq!(Skin::Papier.light_dark_twin(), Skin::PapierClair);
+        assert_eq!(Skin::PapierClair.light_dark_twin(), Skin::Papier);
+        for sk in Skin::ALL {
+            assert_ne!(sk.is_light(), sk.light_dark_twin().is_light(), "{sk:?}");
+        }
+        assert!(Skin::PapierClair.is_light() && Skin::PapierClair.is_paper());
+        assert_eq!(Skin::Papier.palette().radius, 0);
+    }
+
+    #[test]
+    fn old_settings_keep_their_skin() {
+        let s: Settings = serde_json::from_str(r#"{"skin":"Noir"}"#).unwrap();
+        assert_eq!(s.skin, Skin::Noir);
+        let s: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(s.skin, Skin::Papier);
     }
 }
