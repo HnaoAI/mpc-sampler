@@ -24,7 +24,7 @@ Un kit de batterie acoustique est déjà chargé : chaque ligne du séquenceur e
 - Change le Tempo et le Swing en haut, pendant que ça joue.
 
 # Et ensuite
-- Mets tes propres sons : clique sur le nom d'une ligne puis « 📂 Charger un son » en bas, ou « ☰ Fichier › Charger un kit (dossier) » pour tout un dossier.
+- Mets tes propres sons : glisse un son de la bibliothèque (à gauche) sur une ligne de la grille, ou charge tout un kit depuis son onglet « Kits » (chapitre 2).
 - Règle le son choisi dans l'inspecteur, à droite : volume, accord, enveloppe, égaliseur, filtre, effets (chapitre 9).
 - Enregistre ton travail avec « ☰ Fichier › Enregistrer le projet » (Cmd+S). De toute façon, l'app fait une sauvegarde automatique toutes les 30 secondes.
 - Une erreur ? Cmd+Z annule la dernière opération.
@@ -46,7 +46,18 @@ Un kit de batterie acoustique est déjà chargé : chaque ligne du séquenceur e
 - En haut, une seule barre : l'écran LCD, les touches REC / STOP / PLAY / PAUSE, la molette de vélocité, la touche TABLE DE MIXAGE, le tempo, le swing et la machine. Tout à droite : la version, « ☰ Fichier » (Nouveau, Ouvrir, Enregistrer, Charger un kit, Exporter l'audio, Grille texte, Skin) et « ❓ Aide ».
 - Au milieu : la barre de la séquence et la grille.
 - En bas : le panneau du sample (forme d'onde en grand), avec les onglets Enregistrer, Song, MIDI et Stems.
-- À droite : l'inspecteur, avec tous les réglages du pad choisi (chapitre 9). Glisse son bord gauche pour l'élargir ; le bord haut du panneau du bas se glisse aussi.
+- À gauche : la bibliothèque (sons, kits, projets), décrite plus bas.
+- À droite : l'inspecteur, avec tous les réglages du pad choisi (chapitre 9). Les bords des panneaux se glissent pour les élargir.
+
+# La bibliothèque (à gauche)
+- Onglet « Sons » : les sons de ton dossier (au départ, ton dossier Musique). « Choisir le dossier… » en change ; il est gardé d'un lancement à l'autre. Clique sur un dossier pour l'ouvrir, ⬆ pour remonter, ⟳ pour relire.
+- ▶ devant un son le fait écouter (■ l'arrête), sans toucher aux pads ni à la séquence.
+- Glisse le nom d'un son sur une ligne de la grille (sur son nom ou sur ses cases) : il est chargé sur ce pad, qui devient le pad choisi. Double-clic sur un son : il va sur le pad choisi.
+- « Filtrer » cherche dans le dossier et ses sous-dossiers (sans tenir compte des majuscules et des accents) ; le sous-dossier de chaque son trouvé s'affiche à droite.
+- Onglet « Kits » : le kit fourni et chaque dossier de sons de ton dossier, avec un aperçu des pads qu'il remplit. Clic sur un kit : la liste de ses sons (à écouter ou à glisser). « Charger » met ses sons sur les pads 1, 2, 3… (Cmd+Z pour revenir).
+- « Enregistrer les pads comme kit » : donne un nom et les sons de tous les pads sont copiés dans un nouveau dossier de ton dossier de sons, numérotés dans l'ordre des pads (01-, 02-…). Un son enregistré ou modifié est écrit en WAV.
+- Onglet « Projets » : les projets récents (les 10 derniers ouverts ou enregistrés) ; un clic en ouvre un. « 📁 Ouvrir un projet… » pour les autres.
+- ◀ masque la bibliothèque, ▶ la fait revenir.
 
 # L'écran LCD (en haut à gauche)
 Il affiche la séquence en cours, la mesure et le temps qui jouent, le tempo, le swing et l'état (STOP, PLAY, REC, PAUSE).
@@ -145,7 +156,7 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
         body: "Onglet « 〰 Sample », pour le pad sélectionné.
 
 # Charger, écouter, retirer
-- « 📂 Charger un son » : WAV, AIFF, MP3, FLAC, OGG, M4A/AAC, CAF.
+- « 📂 Charger un son » : WAV, AIFF, MP3, FLAC, OGG, M4A/AAC, CAF. Tu peux aussi glisser un son depuis la bibliothèque, à gauche (chapitre 2).
 - « ▶ Écouter » joue le son ; un trait blanc suit la lecture sur la forme d'onde. « ■ Stop » le coupe (utile pour un son long ou en boucle) sans arrêter la séquence.
 - « 🗑 Retirer le son » vide le pad (les notes de la grille restent).
 
@@ -297,7 +308,7 @@ Tout est dans le menu « ☰ Fichier », en haut à droite.
 - « 💾 Enregistrer le projet » (Cmd+S) : enregistre séquences, song, sons et réglages dans un fichier .mpcproj. Tous les sons sont copiés dans un dossier « nom-du-projet_sons » à côté du fichier : tu peux déplacer ou supprimer les fichiers d'origine, ou copier le projet sur un autre Mac (le .mpcproj et son dossier _sons ensemble), rien ne manquera.
 - Si un son reste introuvable à l'ouverture, l'app le cherche aussi dans le dossier _sons et à côté du projet.
 - « Enregistrer sous… » (Cmd+Maj+S) : une copie sous un autre nom.
-- « 📁 Ouvrir un projet » (Cmd+O) : reprend un projet enregistré.
+- « 📁 Ouvrir un projet » (Cmd+O) : reprend un projet enregistré. Les 10 derniers sont aussi dans l'onglet « Projets » de la bibliothèque, à gauche.
 
 # Sauvegarde automatique
 - Ta session est sauvegardée toutes les 30 secondes et à la fermeture de l'app, sans que tu aies rien à faire.
@@ -645,6 +656,16 @@ mod tests {
         assert!(search("ecouter le sample play stop")
             .iter()
             .any(|h| h.chapter == 7));
+    }
+
+    #[test]
+    fn library_is_documented() {
+        assert!(search("bibliotheque glisse kit")
+            .iter()
+            .any(|h| h.chapter == 1));
+        assert!(search("projets recents")
+            .iter()
+            .any(|h| h.chapter == 1 || h.chapter == 11));
     }
 
     #[test]

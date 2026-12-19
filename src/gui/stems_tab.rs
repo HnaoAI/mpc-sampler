@@ -625,7 +625,7 @@ impl App {
         }
     }
 
-    fn stop_preview(&mut self) {
+    pub(super) fn stop_preview(&mut self) {
         if self.stems.previewing.take().is_some() {
             self.ctrl.send(Command::Preview(None));
         }

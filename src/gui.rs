@@ -302,6 +302,8 @@ pub struct App {
     first_hit: Option<(TempoKey, Option<usize>)>,
     /// Repères de temps et de mesure sur la forme d'onde.
     beat_grid: bool,
+    /// Bibliothèque de sons, kits et projets (panneau de gauche).
+    library: library::Library,
     /// Premier coup de la zone, mémorisé pour la grille des temps (comme `first_hit`).
     grid_hit: Option<(TempoKey, Option<usize>)>,
     /// On est en train de glisser le repère « 1 » de la grille.
@@ -382,6 +384,7 @@ fn zone_in_source(start: usize, end: usize, full_len: usize, src_len: usize) -> 
 
 mod eq_tab;
 mod inspector;
+mod library;
 mod mixer;
 #[cfg(feature = "stems")]
 mod stems_tab;
@@ -503,6 +506,11 @@ impl App {
             loop_anchor: LoopAnchor::default(),
             first_hit: None,
             beat_grid: prefs.beat_grid,
+            library: library::Library::new(
+                prefs.library_open,
+                prefs.library_dir.clone(),
+                prefs.recent_projects.clone(),
+            ),
             grid_hit: None,
             dragging_anchor: false,
             tempo: None,
@@ -1071,6 +1079,7 @@ impl App {
         self.status = match self.write_project(path) {
             Ok(n) => {
                 self.project_path = Some(path.to_path_buf());
+                self.remember_project(path);
                 if n > 0 {
                     format!("Projet enregistré : {} ({n} sons copiés)", path.display())
                 } else {
@@ -1296,6 +1305,7 @@ impl App {
             .rposition(|p| p.full.is_some())
             .map_or(8, |i| (i + 1).max(8));
         self.project_path = Some(path.to_path_buf());
+        self.remember_project(path);
         self.push_all();
         self.status = if missing.is_empty() {
             format!("Projet ouvert : {}", path.display())
@@ -1925,7 +1935,7 @@ impl App {
         if self.editor_full {
             self.listen_keys(ui, pad);
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Découper la zone en :");
             for n in [2usize, 4, 8, 16] {
                 if ui
@@ -3153,6 +3163,18 @@ impl App {
                     if resp.clicked() {
                         self.selected = pad;
                     }
+                    // Son glissé depuis la bibliothèque : il ira sur ce pad.
+                    if resp.dnd_hover_payload::<library::LibDrag>().is_some() {
+                        ui.painter().rect_stroke(
+                            resp.rect,
+                            CornerRadius::same(4),
+                            Stroke::new(2.0, Color32::from_rgb(0xf0, 0x8a, 0x24)),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    if let Some(d) = resp.dnd_release_payload::<library::LibDrag>() {
+                        self.library.drop = Some((pad, d.0.clone()));
+                    }
                 });
                 ui.add_space(2.0);
             }
@@ -3309,6 +3331,28 @@ impl App {
                         (c >= 0.0 && r >= 0.0 && (c as usize) < cols && (r as usize) < rows)
                             .then(|| (r as usize, c as u32 * col_ticks))
                     };
+                    // Son glissé depuis la bibliothèque : la ligne survolée s'éclaire, le son
+                    // va sur son pad au lâcher.
+                    if resp.dnd_hover_payload::<library::LibDrag>().is_some() {
+                        if let Some((pad, _)) = resp.hover_pos().and_then(cell_at) {
+                            let y = top + pad as f32 * ROW_H;
+                            painter.rect_stroke(
+                                egui::Rect::from_min_max(
+                                    egui::pos2(rect.left(), y),
+                                    egui::pos2(rect.right(), y + ROW_H),
+                                ),
+                                CornerRadius::same(3),
+                                Stroke::new(2.0, Color32::from_rgb(0xf0, 0x8a, 0x24)),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                    }
+                    if let Some(d) = resp.dnd_release_payload::<library::LibDrag>() {
+                        if let Some((pad, _)) = ui.input(|i| i.pointer.hover_pos()).and_then(cell_at) {
+                            self.library.drop = Some((pad, d.0.clone()));
+                        }
+                        return;
+                    }
                     let mut changed = false;
                     if let Some((pad, t0)) = resp.interact_pointer_pos().and_then(cell_at) {
                         let t1 = t0 + col_ticks;
@@ -3557,13 +3601,15 @@ impl App {
 
     /// Garde skin, case « Couleur » et machine pour le prochain lancement.
     fn save_prefs(&self) {
-        skin::Settings {
+        let mut s = skin::Settings {
             skin: self.skin,
             colour_on: self.colour_on,
             machine: self.machine,
             beat_grid: self.beat_grid,
-        }
-        .save();
+            ..Default::default()
+        };
+        self.library_settings(&mut s);
+        s.save();
     }
 
     /// Molette de vélocité : règle la dernière note posée ou réglée dans la grille, sinon la
@@ -4032,6 +4078,29 @@ impl eframe::App for App {
             egui::Panel::top("topbar")
                 .frame(egui::Frame::new().fill(self.skin.palette().deck))
                 .show(ui, |ui| self.top_bar_ui(ui));
+            if self.library.open {
+                egui::Panel::left("library")
+                    .resizable(true)
+                    .default_size(250.0)
+                    .min_size(200.0)
+                    .max_size(460.0)
+                    .show(ui, |ui| self.library_ui(ui));
+            } else {
+                egui::Panel::left("library-closed")
+                    .resizable(false)
+                    .exact_size(30.0)
+                    .show(ui, |ui| {
+                        ui.add_space(8.0);
+                        if ui
+                            .button("▶")
+                            .on_hover_text("Afficher la bibliothèque : sons, kits, projets")
+                            .clicked()
+                        {
+                            self.library.open = true;
+                            self.save_prefs();
+                        }
+                    });
+            }
             egui::Panel::right("inspector")
                 .resizable(true)
                 .default_size(320.0)
@@ -4082,6 +4151,8 @@ impl eframe::App for App {
                     .show(ui, |ui| self.grid_ui(ui));
             });
         }
+        // Un son de la bibliothèque lâché sur une piste pendant cette image.
+        self.apply_library_drop();
         if self.playing {
             ctx.request_repaint();
         }
