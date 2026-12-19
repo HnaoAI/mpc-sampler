@@ -165,7 +165,7 @@ impl Skin {
 }
 
 /// Réglages gardés d'une session à l'autre (skin, case « Couleur », machine).
-#[derive(Serialize, Deserialize, Clone, Copy)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct Settings {
     #[serde(default)]
     pub skin: Skin,
@@ -177,6 +177,13 @@ pub struct Settings {
     /// Repères de temps et de mesure sur la forme d'onde (affichés par défaut).
     #[serde(default = "yes")]
     pub beat_grid: bool,
+    /// Bibliothèque (panneau de gauche) : dossier des sons, projets récents, affichée ou non.
+    #[serde(default)]
+    pub library_dir: Option<PathBuf>,
+    #[serde(default)]
+    pub recent_projects: Vec<PathBuf>,
+    #[serde(default = "yes")]
+    pub library_open: bool,
 }
 
 fn yes() -> bool {
@@ -190,6 +197,9 @@ impl Default for Settings {
             colour_on: true,
             machine: Machine::default(),
             beat_grid: true,
+            library_dir: None,
+            recent_projects: Vec::new(),
+            library_open: true,
         }
     }
 }
