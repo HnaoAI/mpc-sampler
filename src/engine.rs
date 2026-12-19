@@ -74,6 +74,9 @@ impl Default for PadParams {
     }
 }
 
+/// Nombre de vu-mètres : un par pad, plus master gauche et droite.
+pub const METERS: usize = NUM_PADS + 2;
+
 /// Réglages des effets globaux.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -85,6 +88,8 @@ pub struct FxParams {
     pub delay_division: DelayDivision,
     pub delay_feedback: f32,
     pub delay_level: f32,
+    /// Volume général (fader MASTER de la table de mixage), 0 à 2 (1 = 0 dB).
+    pub master: f32,
 }
 
 impl Default for FxParams {
@@ -96,6 +101,7 @@ impl Default for FxParams {
             delay_division: DelayDivision::DottedEighth,
             delay_feedback: 0.35,
             delay_level: 0.6,
+            master: 1.0,
         }
     }
 }
@@ -262,6 +268,9 @@ pub struct Engine {
     reverb: Reverb,
     delay: Delay,
     pub master_gain: f32,
+    /// Crêtes depuis la dernière lecture : une par pad (après fader), puis master gauche et
+    /// droite. Bits d'un `f32` positif, que l'interface lit et remet à zéro (vu-mètres).
+    meters: Arc<[AtomicU32; METERS]>,
     /// Son en écoute ([`Command::Preview`]) et position de lecture.
     preview: Option<(Arc<Sample>, usize)>,
 }
@@ -304,6 +313,7 @@ impl Engine {
             reverb: Reverb::new(sample_rate),
             delay: Delay::new(sample_rate),
             master_gain: 0.7,
+            meters: Arc::new(std::array::from_fn(|_| AtomicU32::new(0))),
             preview: None,
         }
     }
@@ -324,6 +334,12 @@ impl Engine {
     /// Position de lecture de chaque pad (index d'échantillon + 1, 0 = silencieux).
     pub fn pad_positions(&self) -> Arc<[AtomicU32; NUM_PADS]> {
         self.pad_pos.clone()
+    }
+
+    /// Crêtes pour les vu-mètres de la table de mixage : [`NUM_PADS`] pistes puis master G et D.
+    /// Chaque valeur (bits d'un `f32`) est la plus forte depuis la dernière remise à zéro.
+    pub fn meters(&self) -> Arc<[AtomicU32; METERS]> {
+        self.meters.clone()
     }
 
     /// Index de la séquence en cours dans l'enchaînement (mode Song).
@@ -594,6 +610,7 @@ impl Engine {
         let spt = samples_per_tick(self.sample_rate, self.bpm);
         let delay_samples = (self.fx.delay_division.beats() as f64 * 60.0 / self.bpm as f64
             * self.sample_rate as f64) as usize;
+        let mut peaks = [0.0f32; METERS];
         for frame in out.chunks_mut(channels) {
             if self.tick_pending {
                 self.tick_pending = false;
@@ -719,6 +736,7 @@ impl Engine {
             for (pad, &x) in bus.iter().enumerate() {
                 let p = &self.pad_params[pad];
                 let y = self.filters[pad].process(self.eqs[pad].process(x)) * p.volume;
+                peaks[pad] = peaks[pad].max(y.abs());
                 l += y * (1.0 - p.pan).min(1.0);
                 r += y * (1.0 + p.pan).min(1.0);
                 rev_in += y * p.reverb_send;
@@ -737,10 +755,10 @@ impl Engine {
                     *pos += 1;
                 }
             }
-            let (yl, yr) = (
-                soft_clip(l * self.master_gain),
-                soft_clip(r * self.master_gain),
-            );
+            let g = self.master_gain * self.fx.master;
+            peaks[NUM_PADS] = peaks[NUM_PADS].max((l * g).abs());
+            peaks[NUM_PADS + 1] = peaks[NUM_PADS + 1].max((r * g).abs());
+            let (yl, yr) = (soft_clip(l * g), soft_clip(r * g));
             match frame.len() {
                 1 => frame[0] = 0.5 * (yl + yr),
                 _ => {
@@ -748,6 +766,12 @@ impl Engine {
                     frame[1] = yr;
                     frame[2..].iter_mut().for_each(|s| *s = 0.0);
                 }
+            }
+        }
+        for (m, &p) in self.meters.iter().zip(&peaks) {
+            if p > 0.0 && p.is_finite() {
+                // Bits d'un f32 positif : leur ordre est celui des valeurs.
+                m.fetch_max(p.to_bits(), Ordering::Relaxed);
             }
         }
         let pos = if self.playing || self.paused {
@@ -1154,6 +1178,26 @@ mod tests {
         assert!(y[700] > 0.9 * y[100]);
         assert!((y[900] / y[100] - 0.5).abs() < 0.05, "{}", y[900] / y[100]);
         assert!(y[998] < 0.02 * y[100]);
+    }
+
+    #[test]
+    fn meters_report_each_track_and_master_follows_its_fader() {
+        let mut e = Engine::new(1000);
+        e.set_sample(2, Arc::new(Sample::new("plat", vec![0.25; 1000])));
+        e.pad_params[2].volume = 0.5;
+        e.trigger(2, 127);
+        let loud = render_flat(&mut e, 100)[50];
+        let m = e.meters();
+        let track = f32::from_bits(m[2].load(Ordering::Relaxed));
+        assert!(track > 0.05 && track <= 0.125 + 1e-6, "{track}");
+        assert_eq!(m[0].load(Ordering::Relaxed), 0);
+        assert!(f32::from_bits(m[NUM_PADS].load(Ordering::Relaxed)) > 0.0);
+        // Fader master à −6 dB : la sortie baisse de moitié.
+        let mut fx = FxParams::default();
+        fx.master = 0.5;
+        e.set_fx(fx);
+        let soft = render_flat(&mut e, 100)[50];
+        assert!((soft / loud - 0.5).abs() < 0.05, "{}", soft / loud);
     }
 
     #[test]

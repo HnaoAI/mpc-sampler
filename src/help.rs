@@ -213,8 +213,19 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 - « ✂ Aux temps » : une tranche par temps ; « ✂ Aux mesures » : une tranche par mesure de 4 temps, sur les repères bleus (voir « Repères de temps et de mesure »). Une levée d'au moins un demi-temps avant le premier repère a sa propre tranche.",
     },
     Chapter {
-        title: "9. Filtre & mix, Égaliseur, Effets",
-        body: "# Onglet « 🎚 Filtre & mix » (pour le pad sélectionné)
+        title: "9. Table de mixage, Filtre & mix, Égaliseur, Effets",
+        body: "# La table de mixage (toutes les pistes d'un coup)
+La touche « TABLE DE MIXAGE », sous la grille à droite de la molette de vélocité, ouvre un écran de console de studio (inspiré des grandes tables SSL) : une tranche verticale par piste du séquenceur, et la tranche MASTER à droite.
+- De haut en bas, chaque tranche a : le numéro de piste, l'égaliseur (bouton EQ pour l'activer, puis 4 boutons de couleur : rouge = aigus, vert = hauts-médiums, bleu = bas-médiums, brun = graves, de −15 à +15 dB), les envois RÉVERB et DELAY, le panoramique PAN (G / D), les boutons M (mute) et S (solo), le long fader de volume avec son vu-mètre, et le nom du son.
+- Glisse un bouton ou un fader vers le haut pour monter (Maj = réglage fin), ou utilise la molette. Double-clic : retour à la valeur normale (0 dB, centre, égaliseur à plat).
+- Le vu-mètre de chaque piste s'allume en vert, jaune au-dessus de −6 dB et rouge au-dessus de 0 dB ; le trait qui reste en haut un instant est la crête.
+- Clique sur le nom d'une piste pour choisir ce pad dans le panneau du bas.
+- Tranche MASTER : retours de la réverbération et du delay (leur réglage fin est dans l'onglet Effets), fader de volume général et vu-mètre stéréo G / D. Si le son sature, la bande du bas affiche « SATURE ! » en rouge : baisse le master ou les pistes les plus fortes.
+- Les touches REC, STOP, PLAY et PAUSE sont aussi en haut de l'écran, et les pads au clavier marchent toujours.
+- « ◀ Séquenceur » ou la touche Échap ramène la grille.
+- Ce sont les mêmes réglages que dans les onglets Filtre & mix, Égaliseur et Effets, et que le petit bouton de volume de la grille : tout est gardé dans le projet, s'entend à l'export et s'annule avec Cmd+Z.
+
+# Onglet « 🎚 Filtre & mix » (pour le pad sélectionné)
 - Volume (aussi réglable avec le petit bouton rond au début de la ligne, dans la grille), Panoramique (gauche / droite).
 - Accord : de −24 à +24 demi-tons. Sur la SP-1200, le son change de hauteur à la manière de la machine (avec son grain). Pour un réglage fin façon platine (±8 %), utilise la réglette de vitesse à droite de la forme d'onde (onglet Sample).
 - Fondu d'entrée : le son monte en douceur depuis le silence (de « aucun » à 5 s).
@@ -344,7 +355,7 @@ Les 4 stems sont rangés dans Musique › MPC Sampler › Stems › « nom du mo
 - Cmd+Maj+Z ou Cmd+Y : rétablir
 - Cmd+S : enregistrer le projet
 - Cmd+F (aide ouverte) : rechercher dans l'aide
-- Échap : quitter le plein écran du panneau du bas
+- Échap : quitter le plein écran du panneau du bas ou la table de mixage
 
 # Pads (clavier Mac français)
 - W X C V : pads 1 à 4
@@ -616,6 +627,12 @@ mod tests {
         assert!(search("ecouter le sample play stop")
             .iter()
             .any(|h| h.chapter == 7));
+    }
+
+    #[test]
+    fn mixer_is_documented() {
+        assert!(search("table de mixage").iter().any(|h| h.chapter == 8));
+        assert!(search("vu-metre").iter().any(|h| h.chapter == 8));
     }
 
     #[test]
