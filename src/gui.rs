@@ -1377,7 +1377,7 @@ impl App {
         let pal = self.skin.palette();
         egui::Frame::new()
             .fill(pal.well)
-            .corner_radius(CornerRadius::same(6))
+            .corner_radius(CornerRadius::same(pal.radius))
             .inner_margin(egui::Margin::symmetric(12, 6))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.x = 14.0;
@@ -1999,7 +1999,7 @@ impl App {
             ui.add_space(((ui.available_width() - WIDTH) / 2.0).max(0.0));
             egui::Frame::new()
                 .fill(pal.well)
-                .corner_radius(CornerRadius::same(6))
+                .corner_radius(CornerRadius::same(pal.radius))
                 .inner_margin(egui::Margin::symmetric(12, 6))
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.x = 14.0;
@@ -2632,11 +2632,10 @@ impl App {
                     ))
                     .weak(),
                 );
-                ui.label(
-                    egui::RichText::new("Pincer le trackpad ou Cmd + molette : zoom · glisser à deux doigts ← → : défiler")
-                        .weak()
-                        .small(),
-                );
+                // Coupée si la place manque (police à chasse fixe du skin Papier, petite fenêtre).
+                let hint = "Pincer le trackpad ou Cmd + molette : zoom · glisser à deux doigts ← → : défiler";
+                ui.add(egui::Label::new(egui::RichText::new(hint).weak().small()).truncate())
+                    .on_hover_text(hint);
             });
             self.beat_grid_row(ui, pad);
         }
@@ -2670,7 +2669,17 @@ impl App {
             self.pitch_fader(ui, pad, fader);
         }
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, CornerRadius::same(4), Color32::from_gray(22));
+        // Papier : fond de l'écran du skin, encadré d'un trait ; sinon écran sombre.
+        let (wave_bg, wave_r) = if self.skin.is_paper() {
+            (self.skin.palette().well, 0)
+        } else {
+            (Color32::from_gray(22), 4)
+        };
+        painter.rect_filled(rect, CornerRadius::same(wave_r), wave_bg);
+        if self.skin.is_paper() {
+            let ink = self.skin.palette().ink;
+            painter.rect_stroke(rect, 0.0, Stroke::new(1.5, ink), egui::StrokeKind::Inside);
+        }
         let Some(full) = full else {
             painter.text(
                 rect.center(),
@@ -2719,9 +2728,14 @@ impl App {
         let amp = rect.height() * 0.46;
         let cols = rect.width().max(1.0) as usize;
         let per_col = view.span / cols as f64;
+        let in_zone = if self.skin.is_paper() {
+            self.skin.palette().ink
+        } else {
+            Color32::from_rgb(255, 150, 40)
+        };
         let colour = |i: usize| {
             if i >= start && i < end {
-                Color32::from_rgb(255, 150, 40)
+                in_zone
             } else {
                 Color32::from_gray(90)
             }
@@ -3185,6 +3199,8 @@ impl App {
     /// grille sont marquées d'un trait à leur position exacte.
     fn grid_ui(&mut self, ui: &mut egui::Ui) {
         let pal = self.skin.palette();
+        let paper = self.skin.is_paper();
+        let cell_r = if paper { 0 } else { 2 };
         const ROW_H: f32 = 26.0;
         const HEADER_H: f32 = 18.0;
         let rows = self.visible_rows.min(NUM_PADS);
@@ -3257,7 +3273,7 @@ impl App {
                                     egui::pos2(x + 1.0, y + 1.0),
                                     Vec2::new(cell - 2.0, ROW_H - 4.0),
                                 ),
-                                CornerRadius::same(2),
+                                CornerRadius::same(cell_r),
                                 shade,
                             );
                         }
@@ -3276,6 +3292,19 @@ impl App {
                         let v = n.velocity as f32 / 127.0;
                         let fill = if self.silenced(n.pad) {
                             Color32::from_gray(95)
+                        } else if paper {
+                            // Papier : notes à l'encre (plus pâles si douces), accents en orange.
+                            if n.velocity >= 127 {
+                                pal.accent
+                            } else {
+                                let t = 0.45 + 0.55 * v;
+                                let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t) as u8;
+                                Color32::from_rgb(
+                                    mix(pal.cell.r(), pal.ink.r()),
+                                    mix(pal.cell.g(), pal.ink.g()),
+                                    mix(pal.cell.b(), pal.ink.b()),
+                                )
+                            }
                         } else if n.velocity >= 127 {
                             Color32::from_rgb(255, 170, 60)
                         } else {
@@ -3289,16 +3318,21 @@ impl App {
                             egui::pos2(x + 1.0, y + 1.0),
                             Vec2::new(cell - 2.0, ROW_H - 4.0),
                         );
-                        painter.rect_filled(cell_rect, CornerRadius::same(2), fill);
+                        painter.rect_filled(cell_rect, CornerRadius::same(cell_r), fill);
                         // Barre de vélocité
                         let bar_h = (ROW_H - 6.0) * v;
+                        let bar_c = if paper {
+                            pal.bg.gamma_multiply(0.6)
+                        } else {
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 170)
+                        };
                         painter.rect_filled(
                             egui::Rect::from_min_max(
                                 egui::pos2(cell_rect.left() + 1.0, cell_rect.bottom() - 1.0 - bar_h),
                                 egui::pos2(cell_rect.left() + 3.0, cell_rect.bottom() - 1.0),
                             ),
                             0.0,
-                            Color32::from_rgba_unmultiplied(255, 255, 255, 170),
+                            bar_c,
                         );
                         if n.tick % col_ticks != 0 {
                             let xt = x_of_tick(n.tick);
@@ -3312,13 +3346,15 @@ impl App {
                     // Barres de mesure
                     for c in (first..=last).filter(|c| c % cols_per_bar == 0) {
                         let x = rect.left() + c as f32 * cell;
-                        painter.vline(x, rect.y_range(), Stroke::new(1.5, Color32::from_gray(140)));
+                        let bar_line = if paper { pal.text_dim } else { Color32::from_gray(140) };
+                        painter.vline(x, rect.y_range(), Stroke::new(1.5, bar_line));
                     }
                     // Tête de lecture
                     let pos = self.position.load(Ordering::Relaxed);
                     if pos != u32::MAX && self.playing_sequence() == Some(self.current) {
                         let x = x_of_tick(pos.min(len));
-                        painter.vline(x, rect.y_range(), Stroke::new(2.0, Color32::WHITE));
+                        let head = if paper { pal.accent } else { Color32::WHITE };
+                        painter.vline(x, rect.y_range(), Stroke::new(2.0, head));
                         // Suivre la tête de lecture quand elle sort de la vue.
                         if !clip.x_range().contains(x) {
                             self.grid_scroll = Some((x - rect.left() - 3.0 * cell).max(0.0));
@@ -3630,7 +3666,7 @@ impl App {
         let skin = self.skin;
         egui::Frame::new()
             .fill(pal.well)
-            .corner_radius(CornerRadius::same(6))
+            .corner_radius(CornerRadius::same(pal.radius))
             .inner_margin(egui::Margin::symmetric(6, 6))
             .show(ui, |ui| {
                 ui.set_max_height(87.0);

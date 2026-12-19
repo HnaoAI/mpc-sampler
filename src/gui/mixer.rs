@@ -414,19 +414,30 @@ pub(super) fn mixer_key(ui: &mut egui::Ui, skin: Skin) -> egui::Response {
     let painter = ui.painter_at(rect.expand(2.0));
     let pressed = resp.is_pointer_button_down_on();
     let key = Rect::from_min_size(rect.min + Vec2::new(0.0, 4.0), Vec2::new(size.x, 58.0));
+    let paper = skin.is_paper();
     let shadow = if pressed { 1.0 } else { 4.0 };
-    painter.rect_filled(
-        key.translate(Vec2::new(0.0, shadow)),
-        CornerRadius::same(6),
-        Color32::from_black_alpha(150),
-    );
-    let face = key.translate(Vec2::new(0.0, if pressed { 3.0 } else { 0.0 }));
-    let fill = if resp.hovered() && !pressed {
-        Color32::from_rgb(56, 58, 62)
+    if !paper {
+        painter.rect_filled(
+            key.translate(Vec2::new(0.0, shadow)),
+            CornerRadius::same(6),
+            Color32::from_black_alpha(150),
+        );
+    }
+    let face = if paper {
+        key
     } else {
-        Color32::from_rgb(40, 42, 45)
+        key.translate(Vec2::new(0.0, if pressed { 3.0 } else { 0.0 }))
     };
-    painter.rect_filled(face, CornerRadius::same(6), fill);
+    let fill = match (paper, resp.hovered() || pressed) {
+        (true, true) => p.widget_hover,
+        (true, false) => Color32::from_rgb(40, 42, 45),
+        (false, true) => Color32::from_rgb(56, 58, 62),
+        (false, false) => Color32::from_rgb(40, 42, 45),
+    };
+    painter.rect_filled(face, CornerRadius::same(p.radius), fill);
+    if paper {
+        painter.rect_stroke(face, 0.0, Stroke::new(1.5, p.ink), egui::StrokeKind::Inside);
+    }
     // Trois petits faders à des hauteurs différentes.
     for (k, h) in [0.35f32, 0.7, 0.5].iter().enumerate() {
         let x = face.left() + face.width() * (0.3 + 0.2 * k as f32);
