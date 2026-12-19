@@ -147,6 +147,7 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 - « Boucle » : la zone se répète jusqu'au coup suivant sur ce pad ou jusqu'à l'arrêt.
 - « ↺ Son entier » remet les marqueurs aux extrémités.
 - « ⧉ Copier la zone » copie le son sur le premier pad vide en ne gardant que la partie entre DÉBUT et FIN : tout ce qui est avant DÉBUT et après FIN est effacé dans la copie. Le pad d'origine reste intact ; la copie garde ses réglages (accord, filtre, égaliseur, volume) et devient le pad sélectionné. Cmd+Z pour annuler.
+- « ◀ Inverser » retourne le son entre DÉBUT et FIN : il se joue à l'envers (le « reverse » des MPC, pratique pour une cymbale ou une voix qui monte au lieu de retomber). Les marqueurs ne bougent pas, et ce qui est hors de la zone reste à l'endroit. Rappuie sur le bouton pour remettre le son à l'endroit, ou Cmd+Z. Seul ce pad change : les autres tranches du même son restent intactes. Le projet garde une copie du son inversé.
 
 # Tempo du son (BPM)
 - Au-dessus de la forme d'onde, la ligne « Tempo du son » affiche le tempo du sample du pad sélectionné (la zone entre DÉBUT et FIN), calculé à partir de ses coups, et sa fiabilité (élevée, moyenne, faible). Ce n'est pas le tempo du projet, qui reste en haut de la fenêtre. Il est recalculé dès que tu lâches un marqueur.
