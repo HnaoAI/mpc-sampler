@@ -761,6 +761,46 @@ impl App {
         );
     }
 
+    /// « ◀ Inverser » : retourne le son entre DÉBUT et FIN (lecture à l'envers, façon
+    /// « Reverse » des MPC). Les marqueurs ne bougent pas ; rappuyer remet le son à l'endroit.
+    /// Seul ce pad change : les tranches qui partageaient le même son gardent l'original.
+    fn reverse_zone(&mut self, pad: usize) {
+        let p = &self.pads[pad];
+        let (Some(full), Some(source)) = (p.full.clone(), p.source.clone()) else {
+            return;
+        };
+        let (a, b) = zone_in_source(p.start, p.end, full.data.len(), source.0.len());
+        if b <= a + 1 {
+            self.status = "La zone entre DÉBUT et FIN est vide".into();
+            return;
+        }
+        let mut data = source.0.clone();
+        data[a..b].reverse();
+        let new_src = Arc::new((data, source.1));
+        let prepared = Arc::new(Sample::prepare(
+            &p.name,
+            &new_src.0,
+            new_src.1,
+            self.sample_rate,
+            self.colour_params().as_ref(),
+        ));
+        let (start, end) = (p.start, p.end);
+        let p = &mut self.pads[pad];
+        p.peaks = compute_peaks(&prepared.data);
+        p.end = end.min(prepared.data.len());
+        p.start = start.min(p.end.saturating_sub(1));
+        p.source = Some(new_src);
+        p.full = Some(prepared);
+        // Le son n'est plus celui du fichier : le projet en gardera une copie WAV.
+        p.path = None;
+        self.apply_region(pad);
+        self.status = format!(
+            "Zone du pad {} inversée (lue à l'envers). Rappuie sur « ◀ Inverser » ou Cmd+Z pour \
+             revenir.",
+            pad + 1
+        );
+    }
+
     fn load_file(&mut self, pad: usize, path: &Path) {
         match sample::read_audio_mono(path) {
             Ok((mono, sr)) => {
@@ -2097,6 +2137,16 @@ impl App {
                 .clicked()
             {
                 self.copy_zone(pad);
+            }
+            if ui
+                .add_enabled(has_sound, egui::Button::new("◀ Inverser"))
+                .on_hover_text(
+                    "Retourne le son entre DÉBUT et FIN : il se joue à l'envers (reverse). \
+                     Rappuie pour le remettre à l'endroit.",
+                )
+                .clicked()
+            {
+                self.reverse_zone(pad);
             }
             if ui.button("↺ Son entier").clicked() {
                 if let Some(full) = &self.pads[pad].full {
@@ -4771,6 +4821,44 @@ mod tests {
         assert!(app.pads[4].full.is_some());
         app.restore(before);
         assert!(app.pads[3].full.is_none());
+    }
+
+    /// « Inverser » : seule la zone est retournée, les tranches sœurs gardent l'original,
+    /// rappuyer remet le son à l'endroit et Cmd+Z annule.
+    #[test]
+    fn reverse_zone_flips_only_the_zone_of_this_pad() {
+        let _audio = audio_lock();
+        let mut app = App::new(None, egui::Context::default()).unwrap();
+        for i in 0..NUM_PADS {
+            app.clear_pad(i);
+        }
+        let sr = 44_100;
+        let ramp: Vec<f32> = (0..sr).map(|i| i as f32 / sr as f32).collect();
+        app.set_source(0, "rampe".into(), ramp.clone(), sr as u32);
+        app.selected = 0;
+        let len = app.pads[0].end;
+        app.chop(vec![0, len / 2]);
+        let (start, end) = (app.pads[0].start, app.pads[0].end);
+        assert_eq!((start, end), (0, len / 2));
+        let before = app.snapshot();
+        app.reverse_zone(0);
+        let src = &app.pads[0].source.as_ref().unwrap().0;
+        assert_eq!(src.len(), sr);
+        // Début de zone = ancienne fin ; hors zone, rien ne bouge.
+        assert!((src[0] - 0.5).abs() < 0.001, "{}", src[0]);
+        assert!((src[sr / 2 - 1] - 0.0).abs() < 0.001);
+        assert_eq!(src[sr / 2..], ramp[sr / 2..]);
+        assert_eq!((app.pads[0].start, app.pads[0].end), (start, end));
+        assert!(app.pads[0].path.is_none());
+        // La tranche sœur garde le son d'origine.
+        assert_eq!(app.pads[1].source.as_ref().unwrap().0, ramp);
+        assert!(!same_arc(&app.pads[0].source, &app.pads[1].source));
+        // Deux fois = à l'endroit.
+        app.reverse_zone(0);
+        assert_eq!(app.pads[0].source.as_ref().unwrap().0, ramp);
+        app.reverse_zone(0);
+        app.restore(before);
+        assert_eq!(app.pads[0].source.as_ref().unwrap().0, ramp);
     }
 
     /// Aller-retour complet d'un projet. Demande une sortie audio : `cargo test -- --ignored`.
