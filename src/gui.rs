@@ -23,7 +23,7 @@ use eframe::egui::{self, Color32, CornerRadius, Sense, Stroke, Vec2};
 
 use crate::audio::{self, AudioOutput};
 use crate::dsp::ColourParams;
-use crate::engine::{Command, Controller, Engine, FxParams, PadParams, RepeatHit};
+use crate::engine::{self, Command, Controller, Engine, FxParams, PadParams, RepeatHit};
 use crate::formats::{self, ExportFormat};
 use crate::fx::{DelayDivision, FilterType};
 use crate::help;
@@ -290,6 +290,12 @@ pub struct App {
     tab: Tab,
     /// Panneau du bas (Sample, Filtre & mix…) agrandi sur toute la fenêtre.
     editor_full: bool,
+    /// Écran « Table de mixage » affiché à la place de la grille et du panneau du bas.
+    mixer_open: bool,
+    /// Crêtes envoyées par le moteur, et leur affichage (vu-mètres de la table de mixage).
+    meters: Arc<[AtomicU32; engine::METERS]>,
+    meter_state: mixer::Meters,
+    mixer_wheel_acc: f32,
     /// Spectre du son du pad sélectionné, pour l'onglet Égaliseur.
     eq_spectrum: eq_tab::SpectrumCache,
     fx: FxParams,
@@ -379,6 +385,7 @@ fn zone_in_source(start: usize, end: usize, full_len: usize, src_len: usize) -> 
 }
 
 mod eq_tab;
+mod mixer;
 #[cfg(feature = "stems")]
 mod stems_tab;
 
@@ -454,6 +461,7 @@ impl App {
         let position = engine.position_handle();
         let section_pos = engine.section_handle();
         let pad_pos = engine.pad_positions();
+        let meters = engine.meters();
         let repeat_rx = engine.repeat_output();
         let midi_out = MidiOut::start(engine.midi_output());
         let _audio = audio::start(engine)?;
@@ -488,6 +496,10 @@ impl App {
             selected: 0,
             tab: Tab::Sample,
             editor_full: false,
+            mixer_open: false,
+            meters,
+            meter_state: Default::default(),
+            mixer_wheel_acc: 0.0,
             eq_spectrum: Default::default(),
             fx: FxParams::default(),
             onset_sensitivity: 0.5,
@@ -4006,6 +4018,24 @@ impl App {
             }});
     }
 
+    /// Touche qui ouvre la table de mixage, entre la grille et le panneau du bas.
+    fn mixer_key_ui(&mut self, ui: &mut egui::Ui) {
+        let pal = self.skin.palette();
+        let skin = self.skin;
+        let clicked = egui::Frame::new()
+            .fill(pal.well)
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(egui::Margin::symmetric(6, 0))
+            .show(ui, |ui| mixer::mixer_key(ui, skin))
+            .inner
+            .on_hover_text("Table de mixage : volume, égaliseur, panoramique, effets, mute et solo de chaque piste, avec vu-mètres")
+            .clicked();
+        if clicked {
+            self.mixer_open = true;
+            self.editor_full = false;
+        }
+    }
+
     /// Numéro de version (en bas à droite) et bouton de recherche de mise à jour.
     fn version_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
@@ -4383,13 +4413,26 @@ impl eframe::App for App {
         self.update_window(&ctx);
         self.help_window(&ctx);
         // Échap quitte le plein écran, sauf si un champ de texte a la main (il s'en sert).
-        if self.editor_full
+        if (self.editor_full || self.mixer_open)
             && !ctx.egui_wants_keyboard_input()
             && ctx.input(|i| i.key_pressed(egui::Key::Escape))
         {
-            self.editor_full = false;
+            if self.mixer_open {
+                self.mixer_open = false;
+            } else {
+                self.editor_full = false;
+            }
         }
-        if self.editor_full {
+        self.poll_meters(&ctx);
+        if self.mixer_open {
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.add_space(4.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("mixer-scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| self.mixer_ui(ui));
+            });
+        } else if self.editor_full {
             egui::CentralPanel::default().show(ui, |ui| {
                 ui.add_space(4.0);
                 egui::ScrollArea::vertical()
@@ -4425,12 +4468,14 @@ impl eframe::App for App {
                 ui.add_space(4.0);
                 ui.vertical_centered(|ui| {
                     ui.allocate_ui_with_layout(
-                        egui::vec2(500.0, 96.0),
+                        egui::vec2(640.0, 96.0),
                         egui::Layout::left_to_right(egui::Align::Min),
                         |ui| {
                             self.transport_keys(ui);
                             ui.add_space(10.0);
                             self.velocity_knob_ui(ui);
+                            ui.add_space(10.0);
+                            self.mixer_key_ui(ui);
                         },
                     );
                 });
