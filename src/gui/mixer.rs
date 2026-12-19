@@ -3,7 +3,7 @@
 //! delay, panoramique, Mute / Solo, long fader avec vu-mètre et bande de nom ; à droite, la
 //! tranche MASTER (retours d'effets, vu-mètre stéréo, fader général).
 //!
-//! Les réglages sont ceux du pad (mêmes valeurs que les onglets Filtre & mix et Égaliseur, et
+//! Les réglages sont ceux du pad (mêmes valeurs que l'inspecteur à droite, et
 //! que le petit bouton de volume de la grille) : ils sont gardés dans le projet et annulables.
 
 use std::f32::consts::PI;
@@ -406,7 +406,7 @@ fn fader(
     resp
 }
 
-/// Touche « TABLE DE MIXAGE » sous la grille, à côté de la molette de vélocité.
+/// Touche « TABLE DE MIXAGE » de la barre du haut, à droite de la molette de vélocité.
 pub(super) fn mixer_key(ui: &mut egui::Ui, skin: Skin) -> egui::Response {
     let p = skin.palette();
     let size = Vec2::new(skin::KEY_SIZE.x + 20.0, 87.0);
@@ -483,7 +483,7 @@ impl App {
             ui.vertical(|ui| {
                 ui.weak("Glisser un bouton ou un fader vers le haut, molette pour régler fin.");
                 ui.weak("Double-clic : retour à la valeur normale (0 dB, centre).");
-                ui.weak("Clic sur un nom : choisit le pad dans le panneau du bas.");
+                ui.weak("Clic sur un nom : choisit le pad (panneau du bas et inspecteur).");
             });
         });
         ui.add_space(6.0);
@@ -555,7 +555,9 @@ impl App {
         // Égaliseur : bouton EQ (actif) puis 4 boutons de couleur.
         let eq_btn = Rect::from_center_size(Pos2::new(cx, y + 8.0), Vec2::new(40.0, 16.0));
         if lamp_button(ui, eq_btn, "EQ", p.eq.on, Color32::from_rgb(60, 200, 90))
-            .on_hover_text("Égaliseur actif (même réglage que l'onglet Égaliseur)")
+            .on_hover_text(
+                "Égaliseur actif (même réglage que la section Égaliseur de l'inspecteur)",
+            )
             .clicked()
         {
             p.eq.on = !p.eq.on;
@@ -818,7 +820,7 @@ impl App {
                 fx.delay_level
             };
             resp.on_hover_text(format!(
-                "{long} : {:.0} % (onglet Effets pour la taille, les répétitions…)",
+                "{long} : {:.0} % (inspecteur › Effets pour la taille, les répétitions…)",
                 val * 100.0
             ));
         }
