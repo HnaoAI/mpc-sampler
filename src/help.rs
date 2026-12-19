@@ -173,6 +173,7 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 - « ⟲ Boucle » (section Son de l'inspecteur, à droite) : la zone se répète jusqu'au coup suivant sur ce pad ou jusqu'à l'arrêt.
 - « ↺ Son entier » remet les marqueurs aux extrémités.
 - « ⧉ Copier la zone » copie le son sur le premier pad vide en ne gardant que la partie entre DÉBUT et FIN : tout ce qui est avant DÉBUT et après FIN est effacé dans la copie. Le pad d'origine reste intact ; la copie garde ses réglages (accord, filtre, égaliseur, volume) et devient le pad sélectionné. Cmd+Z pour annuler.
+- « Rogner » garde seulement la partie entre DÉBUT et FIN, sur le même pad : tout ce qui est avant DÉBUT et après FIN est effacé, et les marqueurs passent aux deux bouts du son rogné. Les autres tranches du même son ne changent pas. Le projet garde une copie du son rogné. Cmd+Z pour annuler.
 - « ◀ Inverser » retourne le son entre DÉBUT et FIN : il se joue à l'envers (le « reverse » des MPC, pratique pour une cymbale ou une voix qui monte au lieu de retomber). Les marqueurs ne bougent pas, et ce qui est hors de la zone reste à l'endroit. Rappuie sur le bouton pour remettre le son à l'endroit, ou Cmd+Z. Seul ce pad change : les autres tranches du même son restent intactes. Le projet garde une copie du son inversé.
 
 # Tempo du son (BPM)

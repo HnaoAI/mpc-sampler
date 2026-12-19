@@ -790,6 +790,50 @@ impl App {
         );
     }
 
+    /// « Rogner » : ne garde du son du pad que ce qui est entre DÉBUT et FIN, sur le même pad
+    /// (le reste est effacé). Les marqueurs passent aux deux bouts du son rogné. Seul ce pad
+    /// change : les tranches qui partageaient le même son gardent l'original. Cmd+Z revient.
+    fn trim_zone(&mut self, pad: usize) {
+        let p = &self.pads[pad];
+        let (Some(full), Some(source)) = (p.full.clone(), p.source.clone()) else {
+            return;
+        };
+        let (a, b) = zone_in_source(p.start, p.end, full.data.len(), source.0.len());
+        if b <= a + 1 {
+            self.status = "La zone entre DÉBUT et FIN est vide".into();
+            return;
+        }
+        if a == 0 && b == source.0.len() {
+            self.status = "Rien à rogner : DÉBUT et FIN sont déjà aux deux bouts du son".into();
+            return;
+        }
+        let new_src = Arc::new((source.0[a..b].to_vec(), source.1));
+        let prepared = Arc::new(Sample::prepare(
+            &p.name,
+            &new_src.0,
+            new_src.1,
+            self.sample_rate,
+            self.colour_params().as_ref(),
+        ));
+        let secs = new_src.0.len() as f32 / new_src.1 as f32;
+        let p = &mut self.pads[pad];
+        p.peaks = compute_peaks(&prepared.data);
+        p.start = 0;
+        p.end = prepared.data.len();
+        p.beat_anchor = None;
+        p.source = Some(new_src);
+        p.full = Some(prepared);
+        // Le son n'est plus celui du fichier : le projet en gardera une copie WAV.
+        p.path = None;
+        self.wave_view = WaveView::default();
+        self.apply_region(pad);
+        self.status = format!(
+            "Pad {} rogné : il reste {secs:.2} s (avant DÉBUT et après FIN effacés). Cmd+Z pour \
+             annuler.",
+            pad + 1
+        );
+    }
+
     /// « ◀ Inverser » : retourne le son entre DÉBUT et FIN (lecture à l'envers, façon
     /// « Reverse » des MPC). Les marqueurs ne bougent pas ; rappuyer remet le son à l'endroit.
     /// Seul ce pad change : les tranches qui partageaient le même son gardent l'original.
@@ -2029,6 +2073,16 @@ impl App {
                 .clicked()
             {
                 self.copy_zone(pad);
+            }
+            if ui
+                .add_enabled(has_sound, egui::Button::new("Rogner"))
+                .on_hover_text(
+                    "Garde seulement la partie entre DÉBUT et FIN sur ce pad : ce qui est avant \
+                     et après est effacé. Cmd+Z pour annuler.",
+                )
+                .clicked()
+            {
+                self.trim_zone(pad);
             }
             if ui
                 .add_enabled(has_sound, egui::Button::new("◀ Inverser"))
@@ -5077,6 +5131,44 @@ mod tests {
 
     /// « Inverser » : seule la zone est retournée, les tranches sœurs gardent l'original,
     /// rappuyer remet le son à l'endroit et Cmd+Z annule.
+    #[test]
+    fn trim_zone_keeps_only_the_zone_on_the_same_pad() {
+        let _audio = audio_lock();
+        let mut app = App::new(None, egui::Context::default()).unwrap();
+        for i in 0..NUM_PADS {
+            app.clear_pad(i);
+        }
+        let sr = 44_100;
+        let ramp: Vec<f32> = (0..sr).map(|i| i as f32 / sr as f32).collect();
+        app.set_source(0, "rampe".into(), ramp.clone(), sr as u32);
+        let len = app.pads[0].end;
+        // Deux tranches partagent le son : seule la première est rognée.
+        app.chop(vec![0, len / 2]);
+        app.pads[0].start = len / 8;
+        app.pads[0].end = len / 4;
+        app.track_changes(&egui::Context::default());
+        app.trim_zone(0);
+        let src = &app.pads[0].source.as_ref().unwrap().0;
+        let (a, b) = zone_in_source(len / 8, len / 4, len, sr);
+        assert_eq!(src.len(), b - a);
+        assert_eq!(src[0], ramp[a]);
+        assert_eq!(app.pads[0].start, 0);
+        assert_eq!(
+            app.pads[0].end,
+            app.pads[0].full.as_ref().unwrap().data.len()
+        );
+        assert!(app.pads[0].path.is_none());
+        assert_eq!(app.pads[1].source.as_ref().unwrap().0.len(), sr);
+        // Rien à rogner quand la zone est déjà le son entier.
+        let before = app.pads[0].source.clone();
+        app.trim_zone(0);
+        assert!(same_arc(&app.pads[0].source, &before));
+        app.track_changes(&egui::Context::default());
+        app.undo();
+        assert_eq!(app.pads[0].source.as_ref().unwrap().0.len(), sr);
+        assert_eq!(app.pads[0].start, len / 8);
+    }
+
     #[test]
     fn reverse_zone_flips_only_the_zone_of_this_pad() {
         let _audio = audio_lock();
