@@ -88,9 +88,17 @@ Il affiche la séquence en cours, la mesure et le temps qui jouent, le tempo, le
 - Le petit bouton rond (volume) : règle le volume de la piste, de silence (tout à gauche) à +6 dB. Glisse vers le haut ou la droite pour monter, vers le bas ou la gauche pour baisser, ou utilise la molette (1 dB par cran). Maj en glissant : réglage fin. Double-clic : retour à 0 dB. Passe la souris dessus pour lire la valeur. L'arc devient rouge au-dessus de 0 dB et gris quand la piste est coupée. C'est le même réglage que « Volume » dans la section Son de l'inspecteur.
 - Le numéro : joue le pad.
 - Le nom : sélectionne le pad : sa forme d'onde s'affiche en bas et ses réglages dans l'inspecteur, à droite.
+- Clic droit sur le nom : renomme la piste. Tape le nouveau nom puis Entrée (ou clique ailleurs) ; Échap annule. Le nom est gardé dans le projet et Cmd+Z le remet.
+- La petite croix ✕ au bout de la ligne : retire la ligne (voir « Moins de lignes »).
 
 # Plus de lignes
 « ＋ Ajouter une ligne » sous la grille affiche les pads suivants, jusqu'à 16.
+
+# Moins de lignes
+- La croix ✕ au bout d'une ligne ouvre une fenêtre « Retirer la ligne ? ». Rien n'est supprimé tant que tu n'as pas cliqué sur « 🗑 Retirer » ; « Annuler » ou Échap referment la fenêtre.
+- Une fois confirmé, le son du pad, ses réglages et ses coups dans toutes les séquences disparaissent. Les lignes du dessous remontent d'un cran (le pad 5 devient le pad 4, avec sa touche du clavier).
+- Il reste toujours au moins une ligne.
+- Cmd+Z remet la ligne telle qu'elle était.
 
 # Annuler
 ↶ et ↷ au début de la barre de séquence (ou Cmd+Z / Cmd+Maj+Z) annulent et rétablissent la dernière opération.",

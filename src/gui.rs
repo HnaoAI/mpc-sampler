@@ -47,6 +47,9 @@ const PAD_KEYS: [egui::Key; NUM_PADS] = {
     [Z, X, C, V, A, S, D, F, Q, W, E, R, Num1, Num2, Num3, Num4]
 };
 /// Les mêmes touches telles qu'imprimées sur un clavier AZERTY (Mac français).
+/// Longueur maximale du nom d'une piste (renommage par clic droit).
+const MAX_TRACK_NAME: usize = 40;
+
 const PAD_LABELS_AZERTY: [&str; NUM_PADS] = [
     "W", "X", "C", "V", "Q", "S", "D", "F", "A", "Z", "E", "R", "1", "2", "3", "4",
 ];
@@ -357,6 +360,10 @@ pub struct App {
     last_autosave: Instant,
     /// Une session précédente peut être reprise (fenêtre au démarrage).
     recovery: Option<PathBuf>,
+    /// Ligne dont la suppression attend une confirmation (fenêtre « Retirer la ligne ? »).
+    confirm_remove_row: Option<usize>,
+    /// Piste en cours de renommage (clic droit sur son nom) et le texte tapé.
+    renaming: Option<(usize, String)>,
     /// Zoom de la forme d'onde : partie visible du son (pad, longueur, début, largeur).
     wave_view: WaveView,
     /// Fenêtre « Aide » ouverte, et chapitre affiché.
@@ -559,6 +566,8 @@ impl App {
             autosaved_changes: 0,
             last_autosave: Instant::now(),
             recovery: set_aside_previous_session(),
+            confirm_remove_row: None,
+            renaming: None,
             wave_view: WaveView::default(),
             help_open: false,
             help_chapter: 0,
@@ -1842,6 +1851,121 @@ impl App {
         });
         self.apply_params(pad);
         self.status = format!("Pad {} vidé ({name})", pad + 1);
+    }
+
+    /// Retire la ligne `pad` du séquenceur : son son, ses réglages et ses coups dans toutes les
+    /// séquences disparaissent, les lignes du dessous remontent d'un cran et il y a une ligne de
+    /// moins. Cmd+Z la remet.
+    fn remove_row(&mut self, pad: usize) {
+        let rows = self.visible_rows.min(NUM_PADS);
+        if pad >= rows || rows <= 1 {
+            return;
+        }
+        let name = self.pads[pad].name.clone();
+        self.renaming = None;
+        self.pads.remove(pad);
+        self.pads.push(Pad::default());
+        for seq in &mut self.sequences {
+            seq.remove_pad(pad);
+        }
+        self.visible_rows = rows - 1;
+        if self.selected > pad || self.selected >= self.visible_rows {
+            self.selected = self.selected.saturating_sub(1);
+        }
+        self.flash = [None; NUM_PADS];
+        for p in pad..NUM_PADS {
+            self.ctrl.send(Command::StopPad(p));
+            let sample = self.pads[p]
+                .prepared
+                .clone()
+                .unwrap_or_else(|| Arc::new(Sample::new("", Vec::new())));
+            self.ctrl.send(Command::SetSample { pad: p, sample });
+            self.apply_params(p);
+        }
+        self.push_arrangement();
+        self.push_mutes();
+        self.status = if name.is_empty() {
+            format!("Ligne {} retirée", pad + 1)
+        } else {
+            format!("Ligne {} retirée ({name})", pad + 1)
+        };
+    }
+
+    /// Donne un nouveau nom à la piste `pad` (espaces du bord retirés ; un nom vide ne change rien).
+    fn rename_track(&mut self, pad: usize, text: &str) {
+        let name: String = text.trim().chars().take(MAX_TRACK_NAME).collect();
+        if name.is_empty() || name == self.pads[pad].name {
+            return;
+        }
+        self.pads[pad].name = name.clone();
+        self.status = format!("Piste {} renommée « {name} »", pad + 1);
+    }
+
+    /// Fenêtre « Retirer la ligne ? » : rien n'est supprimé sans un clic sur « Retirer ».
+    fn confirm_remove_row_window(&mut self, ctx: &egui::Context) {
+        let Some(pad) = self.confirm_remove_row else {
+            return;
+        };
+        if pad >= self.visible_rows.min(NUM_PADS) {
+            self.confirm_remove_row = None;
+            return;
+        }
+        let name = if self.pads[pad].name.is_empty() {
+            "(vide)".to_string()
+        } else {
+            self.pads[pad].name.clone()
+        };
+        let notes: usize = self
+            .sequences
+            .iter()
+            .map(|s| s.notes.iter().filter(|n| n.pad == pad).count())
+            .sum();
+        let mut answer = None;
+        egui::Window::new("Retirer la ligne ?")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.label(format!("Retirer la ligne {} « {name} » ?", pad + 1));
+                ui.label(match notes {
+                    0 => "Le son du pad et ses réglages seront supprimés.".to_string(),
+                    1 => "Le son du pad, ses réglages et son coup dans la grille seront supprimés."
+                        .to_string(),
+                    n => format!(
+                        "Le son du pad, ses réglages et ses {n} coups (toutes séquences) seront supprimés."
+                    ),
+                });
+                if pad + 1 < self.visible_rows {
+                    ui.label("Les lignes du dessous remontent d'un cran.");
+                }
+                ui.label(egui::RichText::new("Cmd+Z annule.").weak());
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let red = Color32::from_rgb(190, 40, 40);
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("🗑 Retirer").color(Color32::WHITE),
+                            )
+                            .fill(red),
+                        )
+                        .clicked()
+                    {
+                        answer = Some(true);
+                    }
+                    if ui.button("Annuler").clicked() {
+                        answer = Some(false);
+                    }
+                });
+            });
+        match answer {
+            Some(true) => {
+                self.confirm_remove_row = None;
+                self.remove_row(pad);
+            }
+            Some(false) => self.confirm_remove_row = None,
+            None => {}
+        }
     }
 
     fn sample_tab(&mut self, ui: &mut egui::Ui) {
@@ -3358,16 +3482,45 @@ impl App {
                     } else {
                         self.pads[pad].name.clone()
                     };
-                    let resp = ui
-                        .add_sized(
+                    let resp = if let Some((_, text)) =
+                        self.renaming.as_mut().filter(|(p, _)| *p == pad)
+                    {
+                        // Renommage : Entrée (ou un clic ailleurs) valide, Échap annule.
+                        let edit = ui.add_sized(
                             [123.0, row_h - 2.0],
-                            egui::Button::new(name)
-                                .truncate()
-                                .selected(self.selected == pad),
-                        )
-                        .on_hover_text(
-                            "Sélectionner ce pad pour l'éditer (forme d'onde, filtre, effets)",
+                            egui::TextEdit::singleline(text)
+                                .char_limit(MAX_TRACK_NAME)
+                                .hint_text("Nom de la piste"),
                         );
+                        if !edit.has_focus() && !edit.lost_focus() {
+                            edit.request_focus();
+                        }
+                        if edit.lost_focus() {
+                            let cancel = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                            if let Some((p, text)) = self.renaming.take() {
+                                if !cancel {
+                                    self.rename_track(p, &text);
+                                }
+                            }
+                        }
+                        edit
+                    } else {
+                        let resp = ui
+                            .add_sized(
+                                [123.0, row_h - 2.0],
+                                egui::Button::new(name)
+                                    .truncate()
+                                    .selected(self.selected == pad),
+                            )
+                            .on_hover_text(
+                                "Sélectionner ce pad pour l'éditer (forme d'onde, filtre, effets)\n\
+                                 Clic droit : renommer la piste",
+                            );
+                        if resp.secondary_clicked() {
+                            self.renaming = Some((pad, self.pads[pad].name.clone()));
+                        }
+                        resp
+                    };
                     if let Some(c) = self.pads[pad].tag {
                         let at = egui::pos2(resp.rect.left() + 10.0, resp.rect.center().y);
                         ui.painter().circle_filled(at, 4.0, c);
@@ -3386,6 +3539,19 @@ impl App {
                     }
                     if let Some(d) = resp.dnd_release_payload::<library::LibDrag>() {
                         self.library.drop = Some((pad, d.0.clone()));
+                    }
+                    let can_remove = self.visible_rows.min(NUM_PADS) > 1;
+                    let x = ui
+                        .add_enabled(
+                            can_remove,
+                            egui::Button::new(egui::RichText::new("✕").color(Color32::GRAY))
+                                .frame(false)
+                                .min_size(Vec2::new(16.0, row_h - 2.0)),
+                        )
+                        .on_hover_text("Retirer cette ligne (une confirmation est demandée)")
+                        .on_disabled_hover_text("Il faut garder au moins une ligne");
+                    if x.clicked() {
+                        self.confirm_remove_row = Some(pad);
                     }
                 });
                 ui.add_space(2.0);
@@ -4165,6 +4331,12 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // Échap ferme la fenêtre « Retirer la ligne ? » sans rien supprimer (et ne fait rien d'autre).
+        if self.confirm_remove_row.is_some()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.confirm_remove_row = None;
+        }
         if !ctx.egui_wants_keyboard_input() {
             let mut down: Vec<usize> = Vec::new();
             let mut up: Vec<usize> = Vec::new();
@@ -4391,6 +4563,7 @@ impl eframe::App for App {
             ctx.request_repaint();
         }
         self.recovery_window(&ctx);
+        self.confirm_remove_row_window(&ctx);
         self.track_changes(&ctx);
         let closing = ctx.input(|i| i.viewport().close_requested());
         self.autosave(closing);
@@ -4686,6 +4859,66 @@ mod tests {
         // Fin au-delà du son : bornée.
         assert_eq!(zone_in_source(0, 50_000, 40_000, 44_100), (0, 44_100));
         assert_eq!(zone_in_source(0, 10, 0, 10), (0, 0));
+    }
+
+    /// La croix d'une ligne ne supprime rien sans confirmation ; « Retirer » enlève le son et
+    /// les coups du pad, fait remonter les lignes suivantes, et Cmd+Z remet tout.
+    #[test]
+    fn remove_row_shifts_the_next_tracks_up_and_undo_restores_it() {
+        let _audio = audio_lock();
+        let mut app = App::new(None, egui::Context::default()).unwrap();
+        for i in 0..NUM_PADS {
+            app.clear_pad(i);
+        }
+        let sr = app.sample_rate;
+        for (pad, name) in ["kick", "snare", "hat"].iter().enumerate() {
+            app.set_source(pad, (*name).into(), vec![0.5; 1000], sr);
+        }
+        app.visible_rows = 3;
+        app.sequences = vec![Sequence::empty(1), Sequence::empty(1)];
+        app.sequences[0].set(0, 0, 100);
+        app.sequences[0].set(1, 4, 100);
+        app.sequences[0].set(2, 8, 100);
+        app.sequences[1].set(1, 2, 100);
+        app.sequences[1].set(2, 6, 100);
+        app.pads[2].muted = true;
+        app.selected = 2;
+        app.track_changes(&egui::Context::default());
+        // Demander la suppression n'enlève rien.
+        app.confirm_remove_row = Some(1);
+        assert_eq!(app.pads[1].name, "snare");
+        assert_eq!(app.visible_rows, 3);
+        app.confirm_remove_row = None;
+        app.remove_row(1);
+        assert_eq!(app.visible_rows, 2);
+        assert_eq!(app.pads[0].name, "kick");
+        assert_eq!(app.pads[1].name, "hat");
+        assert!(app.pads[1].muted);
+        assert!(app.pads[2].full.is_none());
+        assert_eq!(app.selected, 1);
+        assert_eq!(app.sequences[0].get(0, 0), 100);
+        assert_eq!(app.sequences[0].get(1, 8), 100);
+        assert_eq!(app.sequences[0].get(1, 4), 0);
+        assert_eq!(app.sequences[1].get(1, 6), 100);
+        assert_eq!(app.sequences[1].notes.len(), 1);
+        app.track_changes(&egui::Context::default());
+        app.undo();
+        assert_eq!(app.visible_rows, 3);
+        assert_eq!(app.pads[1].name, "snare");
+        assert_eq!(app.sequences[0].get(1, 4), 100);
+        // Renommer (clic droit) : espaces retirés, nom vide refusé, Cmd+Z remet l'ancien.
+        app.rename_track(0, "  Grosse caisse ");
+        assert_eq!(app.pads[0].name, "Grosse caisse");
+        app.rename_track(0, "   ");
+        assert_eq!(app.pads[0].name, "Grosse caisse");
+        app.track_changes(&egui::Context::default());
+        app.undo();
+        assert_eq!(app.pads[0].name, "kick");
+        // On garde toujours au moins une ligne.
+        app.visible_rows = 1;
+        app.remove_row(0);
+        assert_eq!(app.visible_rows, 1);
+        assert_eq!(app.pads[0].name, "kick");
     }
 
     /// « Caler et découper » : le son passe au tempo du projet, la boucle part du premier coup,
