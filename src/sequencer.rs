@@ -180,6 +180,16 @@ impl Sequence {
         before - self.notes.len()
     }
 
+    /// Retire la piste `pad` : ses notes disparaissent et les pistes suivantes remontent d'un
+    /// cran (les notes du pad 5 passent au pad 4, etc.).
+    pub fn remove_pad(&mut self, pad: usize) {
+        self.notes.retain(|n| n.pad != pad);
+        for n in self.notes.iter_mut().filter(|n| n.pad > pad) {
+            n.pad -= 1;
+        }
+        self.sort();
+    }
+
     /// Change la vélocité des notes d'un pad dans `[from, to)` de `delta`.
     pub fn nudge_velocity(&mut self, pad: usize, from: u32, to: u32, delta: i32) {
         for n in self
@@ -591,5 +601,20 @@ mod tests {
             },
         ];
         assert_eq!(song_order(&song, 2), vec![0, 0, 1]);
+    }
+
+    #[test]
+    fn remove_pad_drops_its_notes_and_shifts_the_next_tracks_up() {
+        let mut s = Sequence::empty(1);
+        s.set(0, 0, 100);
+        s.set(1, 4, 90);
+        s.set(2, 8, 80);
+        s.set(3, 12, 70);
+        s.remove_pad(1);
+        assert_eq!(s.get(0, 0), 100);
+        assert_eq!(s.get(1, 8), 80);
+        assert_eq!(s.get(2, 12), 70);
+        assert_eq!(s.get(1, 4), 0);
+        assert!(s.notes.iter().all(|n| n.pad < 3));
     }
 }
