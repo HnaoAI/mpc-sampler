@@ -173,7 +173,10 @@ impl App {
         let pad = self.selected;
         let mut p: PadParams = self.pads[pad].params;
 
-        ui.horizontal(|ui| {
+        // Dans l'inspecteur (étroit) : courbe sur toute la largeur, puis un curseur de gain par
+        // bande. La fréquence se règle en tirant les points, la largeur à la molette.
+        let compact = ui.available_width() < 640.0;
+        ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut p.eq.on, "Égaliseur actif")
                 .on_hover_text("Décochez pour écouter le son sans égaliseur (avant / après)");
             if ui
@@ -183,16 +186,30 @@ impl App {
             {
                 p.eq.reset();
             }
-            ui.separator();
-            ui.label("Préréglage :");
-            for (name, tip, bands) in PRESETS {
-                if ui.button(name).on_hover_text(tip).clicked() {
-                    for (b, (g, f, q)) in p.eq.bands.iter_mut().zip(bands) {
-                        b.gain_db = g;
-                        b.freq_hz = f;
-                        b.q = q;
+            let mut apply = |bands: &[(f32, f32, f32)]| {
+                for (b, (g, f, q)) in p.eq.bands.iter_mut().zip(bands) {
+                    b.gain_db = *g;
+                    b.freq_hz = *f;
+                    b.q = *q;
+                }
+                p.eq.on = true;
+            };
+            if compact {
+                ui.menu_button("Préréglage ▾", |ui| {
+                    for (name, tip, bands) in PRESETS {
+                        if ui.button(name).on_hover_text(tip).clicked() {
+                            ui.close();
+                            apply(&bands);
+                        }
                     }
-                    p.eq.on = true;
+                });
+            } else {
+                ui.separator();
+                ui.label("Préréglage :");
+                for (name, tip, bands) in PRESETS {
+                    if ui.button(name).on_hover_text(tip).clicked() {
+                        apply(&bands);
+                    }
                 }
             }
         });
@@ -219,9 +236,20 @@ impl App {
             self.eq_spectrum.key = key;
         }
 
-        let graph_h = (ui.available_height() - 6.0).clamp(110.0, 560.0);
-        let graph_w = (ui.available_width() * 0.5).max(320.0);
-        ui.horizontal_top(|ui| {
+        let (graph_w, graph_h) = if compact {
+            (ui.available_width(), 150.0)
+        } else {
+            (
+                (ui.available_width() * 0.5).max(320.0),
+                (ui.available_height() - 6.0).clamp(110.0, 560.0),
+            )
+        };
+        let layout = if compact {
+            egui::Layout::top_down(egui::Align::Min)
+        } else {
+            egui::Layout::left_to_right(egui::Align::Min)
+        };
+        ui.with_layout(layout, |ui| {
             let (resp, painter) =
                 ui.allocate_painter(egui::vec2(graph_w, graph_h), Sense::click_and_drag());
             let r = resp.rect.shrink2(egui::vec2(4.0, 10.0));
@@ -387,6 +415,28 @@ impl App {
             );
 
             ui.add_space(8.0);
+            if compact {
+                egui::Grid::new("eq_bands_compact")
+                    .num_columns(2)
+                    .spacing([8.0, 5.0])
+                    .show(ui, |ui| {
+                        for (i, (info, b)) in EQ_BAND_INFO.iter().zip(&mut p.eq.bands).enumerate() {
+                            ui.colored_label(band_colour(i), format!("● {}", info.name));
+                            ui.add(
+                                egui::Slider::new(&mut b.gain_db, -EQ_MAX_DB..=EQ_MAX_DB)
+                                    .step_by(0.5)
+                                    .custom_formatter(|v, _| format!("{v:+.1} dB")),
+                            )
+                            .on_hover_text(format!(
+                                "Autour de {} : tirez le point {} sur la courbe pour changer la fréquence",
+                                hz_label(b.freq_hz),
+                                i + 1
+                            ));
+                            ui.end_row();
+                        }
+                    });
+                return;
+            }
             egui::Grid::new("eq_bands")
                 .num_columns(5)
                 .spacing([10.0, 5.0])

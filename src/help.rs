@@ -24,10 +24,11 @@ Un kit de batterie acoustique est déjà chargé : chaque ligne du séquenceur e
 - Change le Tempo et le Swing en haut, pendant que ça joue.
 
 # Et ensuite
-- Mets tes propres sons : clique sur le nom d'une ligne puis « 📂 Charger un son » en bas, ou « Charger un kit (dossier) » pour tout un dossier.
-- Enregistre ton travail avec « 💾 Enregistrer le projet » (Cmd+S). De toute façon, l'app fait une sauvegarde automatique toutes les 30 secondes.
+- Mets tes propres sons : clique sur le nom d'une ligne puis « 📂 Charger un son » en bas, ou « ☰ Fichier › Charger un kit (dossier) » pour tout un dossier.
+- Règle le son choisi dans l'inspecteur, à droite : volume, accord, enveloppe, égaliseur, filtre, effets (chapitre 9).
+- Enregistre ton travail avec « ☰ Fichier › Enregistrer le projet » (Cmd+S). De toute façon, l'app fait une sauvegarde automatique toutes les 30 secondes.
 - Une erreur ? Cmd+Z annule la dernière opération.
-- Pour partir d'une page blanche (sans les sons et la boucle de démo) : « 🗋 Nouveau projet », en haut à gauche (chapitre 12).
+- Pour partir d'une page blanche (sans les sons et la boucle de démo) : « ☰ Fichier › Nouveau projet » (Cmd+N, chapitre 12).
 
 # Trouver une réponse dans l'aide
 - Tape un mot dans « 🔍 Rechercher dans l'aide », en haut à gauche de cette fenêtre (Cmd+F quand l'aide est ouverte) : seuls les chapitres qui en parlent restent dans le sommaire, et les passages trouvés s'affichent, surlignés.
@@ -35,16 +36,22 @@ Un kit de batterie acoustique est déjà chargé : chaque ligne du séquenceur e
 - Clique sur un passage pour ouvrir son chapitre (les mots restent surlignés), « ← Résultats » pour revenir à la liste, ✕ pour effacer la recherche.
 
 # Faire une boucle à partir d'un son
-- Charge un morceau ou un break sur un pad, puis regarde « Tempo du son » au-dessus de la forme d'onde.
+- Charge un morceau ou un break sur un pad, puis regarde la section « Tempo du son » de l'inspecteur, à droite.
 - « ⇥ Appliquer au projet » met le séquenceur au même tempo. À l'inverse, « ⇤ Caler le son sur le projet » met le son au tempo du séquenceur, sans changer sa hauteur.
 - « ⟲ 1 mesure » ou « ⟲ 2 mesures » découpe une boucle exacte ; ajuste DÉBUT et FIN à la souris si besoin (chapitre 8).",
     },
     Chapter {
         title: "2. L'écran et le transport",
-        body: "# L'écran LCD (en haut à gauche)
+        body: "# L'écran en un coup d'œil
+- En haut, une seule barre : l'écran LCD, les touches REC / STOP / PLAY / PAUSE, la molette de vélocité, la touche TABLE DE MIXAGE, le tempo, le swing et la machine. Tout à droite : la version, « ☰ Fichier » (Nouveau, Ouvrir, Enregistrer, Charger un kit, Exporter l'audio, Grille texte, Skin) et « ❓ Aide ».
+- Au milieu : la barre de la séquence et la grille.
+- En bas : le panneau du sample (forme d'onde en grand), avec les onglets Enregistrer, Song, MIDI et Stems.
+- À droite : l'inspecteur, avec tous les réglages du pad choisi (chapitre 9). Glisse son bord gauche pour l'élargir ; le bord haut du panneau du bas se glisse aussi.
+
+# L'écran LCD (en haut à gauche)
 Il affiche la séquence en cours, la mesure et le temps qui jouent, le tempo, le swing et l'état (STOP, PLAY, REC, PAUSE).
 
-# Les touches de transport (sous la grille)
+# Les touches de transport (dans la barre du haut)
 - REC : arme l'enregistrement (la touche s'allume, l'écran affiche REC). Tu peux l'armer avant ou pendant la lecture : tant qu'elle joue, les pads que tu frappes s'inscrivent dans la séquence. Un second clic désarme.
 - STOP : arrête et revient au début de la séquence (ou du morceau en mode Song).
 - PLAY : lance la lecture. Espace fait lecture / arrêt.
@@ -59,7 +66,7 @@ Il affiche la séquence en cours, la mesure et le temps qui jouent, le tempo, le
         body: "Chaque ligne est un pad (un son), chaque colonne une case de la grille de quantification.
 
 # Poser et effacer
-- Clic sur une case vide : pose un coup, à la vélocité choisie dans la barre (« Vélocité »).
+- Clic sur une case vide : pose un coup, à la vélocité de la molette « VÉLOCITÉ » (barre du haut).
 - Clic sur un coup : l'efface.
 - Clic droit (ou Maj + clic) : coup accentué (vélocité maximale, 127). Un second clic droit l'enlève.
 - Molette (ou deux doigts sur le trackpad) au-dessus d'un coup : change sa vélocité. Plus la case est claire, plus le coup est fort.
@@ -67,9 +74,9 @@ Il affiche la séquence en cours, la mesure et le temps qui jouent, le tempo, le
 # Au début de chaque ligne
 - M (Mute) : coupe le son de cette piste dans le séquenceur. Le pad reste jouable au clavier.
 - S (Solo) : n'entend que cette piste. Tu peux mettre plusieurs pistes en solo.
-- Le petit bouton rond (volume) : règle le volume de la piste, de silence (tout à gauche) à +6 dB. Glisse vers le haut ou la droite pour monter, vers le bas ou la gauche pour baisser, ou utilise la molette (1 dB par cran). Maj en glissant : réglage fin. Double-clic : retour à 0 dB. Passe la souris dessus pour lire la valeur. L'arc devient rouge au-dessus de 0 dB et gris quand la piste est coupée. C'est le même réglage que « Volume » dans l'onglet « 🎚 Filtre & mix ».
+- Le petit bouton rond (volume) : règle le volume de la piste, de silence (tout à gauche) à +6 dB. Glisse vers le haut ou la droite pour monter, vers le bas ou la gauche pour baisser, ou utilise la molette (1 dB par cran). Maj en glissant : réglage fin. Double-clic : retour à 0 dB. Passe la souris dessus pour lire la valeur. L'arc devient rouge au-dessus de 0 dB et gris quand la piste est coupée. C'est le même réglage que « Volume » dans la section Son de l'inspecteur.
 - Le numéro : joue le pad.
-- Le nom : sélectionne le pad pour le régler dans l'éditeur du bas.
+- Le nom : sélectionne le pad : sa forme d'onde s'affiche en bas et ses réglages dans l'inspecteur, à droite.
 
 # Plus de lignes
 « ＋ Ajouter une ligne » sous la grille affiche les pads suivants, jusqu'à 16.
@@ -91,7 +98,7 @@ Il affiche la séquence en cours, la mesure et le temps qui jouent, le tempo, le
 - Avec un contrôleur MIDI : voir le chapitre MIDI.
 
 # Régler un pad
-Clique sur le nom du son au début de sa ligne. L'éditeur du bas affiche alors ce pad : forme d'onde, filtre, volume, effets.",
+Clique sur le nom du son au début de sa ligne. Le panneau du bas affiche sa forme d'onde et l'inspecteur, à droite, ses réglages : volume, accord, enveloppe, égaliseur, filtre, effets.",
     },
     Chapter {
         title: "5. Enregistrer en direct",
@@ -107,7 +114,7 @@ Clique sur le nom du son au début de sa ligne. L'éditeur du bas affiche alors 
 - Pour changer le tempo d'un sample sans changer sa hauteur, ce n'est pas la quantification : voir « ⇤ Caler le son sur le projet » (chapitre 8).
 
 # Note Repeat
-Active « 🔁 Note Repeat » et choisis une valeur (1/16 par exemple). Tant que tu tiens un pad, il se répète à ce rythme, calé sur le tempo. Pratique pour les roulements de charleston. En enregistrement, les répétitions s'inscrivent dans la séquence.",
+Dans la barre de la séquence, active « 🔁 Note Repeat » et choisis une valeur (1/16 par exemple). Tant que tu tiens un pad, il se répète à ce rythme, calé sur le tempo. Pratique pour les roulements de charleston. En enregistrement, les répétitions s'inscrivent dans la séquence.",
     },
     Chapter {
         title: "6. Séquences et mode Song",
@@ -122,12 +129,12 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 
 # Le mode Song (onglet « 🎼 Song »)
 - Ajoute des étapes : chaque étape joue une séquence un certain nombre de fois.
-- Coche « Mode Song » (en haut ou dans l'onglet) pour que la lecture enchaîne les étapes dans l'ordre.
+- Coche « Mode Song » (dans la barre de la séquence ou dans l'onglet) pour que la lecture enchaîne les étapes dans l'ordre.
 - La durée totale du morceau s'affiche en mesures et en minutes ; l'étape qui joue est mise en évidence.",
     },
     Chapter {
         title: "7. La molette de vélocité",
-        body: "La molette graduée à côté des touches de transport règle la vélocité, c'est-à-dire la force d'un coup (1 à 127).
+        body: "La molette graduée de la barre du haut, à droite des touches de transport, règle la vélocité, c'est-à-dire la force d'un coup (1 à 127).
 
 - Quand tu poses une note ou tournes la molette de la souris sur une note, la molette s'y attache : elle affiche « Pad n · mesure.temps » et règle cette note-là.
 - Sinon, elle règle la force des nouvelles notes (« Nouvelles notes »).
@@ -144,13 +151,13 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 
 # Début et fin
 - Clique ou glisse sur la forme d'onde : le marqueur le plus proche se déplace (vert = DÉBUT, rouge = FIN). Seule la partie entre les deux est jouée.
-- « Boucle » : la zone se répète jusqu'au coup suivant sur ce pad ou jusqu'à l'arrêt.
+- « ⟲ Boucle » (section Son de l'inspecteur, à droite) : la zone se répète jusqu'au coup suivant sur ce pad ou jusqu'à l'arrêt.
 - « ↺ Son entier » remet les marqueurs aux extrémités.
 - « ⧉ Copier la zone » copie le son sur le premier pad vide en ne gardant que la partie entre DÉBUT et FIN : tout ce qui est avant DÉBUT et après FIN est effacé dans la copie. Le pad d'origine reste intact ; la copie garde ses réglages (accord, filtre, égaliseur, volume) et devient le pad sélectionné. Cmd+Z pour annuler.
 - « ◀ Inverser » retourne le son entre DÉBUT et FIN : il se joue à l'envers (le « reverse » des MPC, pratique pour une cymbale ou une voix qui monte au lieu de retomber). Les marqueurs ne bougent pas, et ce qui est hors de la zone reste à l'endroit. Rappuie sur le bouton pour remettre le son à l'endroit, ou Cmd+Z. Seul ce pad change : les autres tranches du même son restent intactes. Le projet garde une copie du son inversé.
 
 # Tempo du son (BPM)
-- Au-dessus de la forme d'onde, la ligne « Tempo du son » affiche le tempo du sample du pad sélectionné (la zone entre DÉBUT et FIN), calculé à partir de ses coups, et sa fiabilité (élevée, moyenne, faible). Ce n'est pas le tempo du projet, qui reste en haut de la fenêtre. Il est recalculé dès que tu lâches un marqueur.
+- Dans l'inspecteur, à droite, la section « Tempo du son » affiche le tempo du sample du pad sélectionné (la zone entre DÉBUT et FIN), calculé à partir de ses coups, et sa fiabilité (élevée, moyenne, faible). Ce n'est pas le tempo du projet, qui reste en haut de la fenêtre. Il est recalculé dès que tu lâches un marqueur.
 - Si la zone dure un nombre exact de temps (« boucle de 8 temps (2 mesures) »), c'est une boucle et son tempo est exact.
 - Il arrive que le tempo trouvé soit le double ou la moitié du vrai (boucle très lente, rythme « half-time ») : « ×2 » et « ÷2 » corrigent.
 - « ⇥ Appliquer au projet » règle le tempo du projet sur celui du son (le bouton montre l'ancien et le nouveau tempo). Une fois fait, il affiche « ✓ Déjà le tempo du projet » : les deux tempos sont égaux. Cmd + Z annule.
@@ -170,9 +177,9 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 - La couleur de la machine (12 bits, MPC60, SP-1200…) est appliquée après l'étirement, comme si la machine avait échantillonné le son déjà calé.
 
 # Boucle auto (1 ou 2 mesures)
-- Sous le tempo du son, « ⟲ 1 mesure » et « ⟲ 2 mesures » règlent DÉBUT et FIN sur une boucle exacte, cochent « Boucle » et zooment sur la zone. Une mesure à 4 temps dure 240 ÷ BPM secondes (2,61 s à 92 BPM).
+- Sous le tempo du son (inspecteur), « ⟲ 1 mesure » et « ⟲ 2 mesures » règlent DÉBUT et FIN sur une boucle exacte, cochent « Boucle » et zooment sur la zone. Une mesure à 4 temps dure 240 ÷ BPM secondes (2,61 s à 92 BPM).
 - « calée sur » : « début de la zone » fait partir la boucle du marqueur DÉBUT ; « premier coup » la fait partir du premier coup qui suit (le silence du début est sauté).
-- Le calcul prend le tempo du son (avec ×2 / ÷2 si tu les as utilisés), ou celui du projet si le son n'a pas de tempo net. Le tempo utilisé est rappelé en bout de ligne.
+- Le calcul prend le tempo du son (avec ×2 / ÷2 si tu les as utilisés), ou celui du projet si le son n'a pas de tempo net. Le tempo utilisé est rappelé à côté.
 - Pour une autre boucle plus loin dans le son, place d'abord DÉBUT à l'endroit voulu.
 - Bouton grisé : son info-bulle dit pourquoi (son trop court, avec le nombre de mesures disponibles, ou aucun coup après DÉBUT).
 
@@ -200,11 +207,11 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 - Au milieu, un cran : la réglette « tombe » sur 0 % quand tu passes à côté, et le voyant vert s'allume. Double-clic : retour à 0 %. Maj en glissant : réglage fin. Molette sur la réglette : ±0,1 %.
 - Le changement s'entend tout de suite, même pendant que le son joue (en boucle, c'est comme bouger la réglette pendant que le disque tourne).
 - Sous la réglette : l'écart en %, et le tempo du son à cette vitesse quand il est connu (sinon le rapport de vitesse, ×1.040 par exemple). Pour accélérer sans changer la hauteur, utilise plutôt « ⇤ Caler le son sur le projet ».
-- Le réglage est propre à chaque pad, s'ajoute à l'Accord (onglet Filtre & mix), est gardé dans le projet et Cmd + Z l'annule.
+- Le réglage est propre à chaque pad, s'ajoute à l'Accord (section Son de l'inspecteur), est gardé dans le projet et Cmd + Z l'annule.
 
 # Plein écran
-- « ⛶ Plein écran », à droite des onglets, agrandit le panneau du bas sur toute la fenêtre : la forme d'onde devient bien plus haute, pratique pour placer DÉBUT et FIN au plus près. Marche aussi pour Filtre & mix, Effets et les autres onglets.
-- Sous la forme d'onde, deux grosses touches servent à écouter le sample : PLAY joue la zone entre DÉBUT et FIN (en boucle si « Boucle » est cochée), sa lumière verte reste allumée pendant que le son joue et le temps écoulé s'affiche à côté (« 0.19 s / 0.60 s ») ; STOP coupe le son en douceur, sans clic. Ces touches ne lancent ni n'arrêtent la séquence : c'est le PLAY / STOP du transport, sous la grille, qui fait ça.
+- « ⛶ Plein écran », à droite des onglets, agrandit le panneau du bas sur toute la hauteur de la fenêtre : la forme d'onde devient bien plus haute, pratique pour placer DÉBUT et FIN au plus près. L'inspecteur reste à droite. Marche aussi pour les autres onglets du bas.
+- Sous la forme d'onde, deux grosses touches servent à écouter le sample : PLAY joue la zone entre DÉBUT et FIN (en boucle si « Boucle » est cochée), sa lumière verte reste allumée pendant que le son joue et le temps écoulé s'affiche à côté (« 0.19 s / 0.60 s ») ; STOP coupe le son en douceur, sans clic. Ces touches ne lancent ni n'arrêtent la séquence : c'est le PLAY / STOP du transport, dans la barre du haut, qui fait ça.
 - « 🗗 Réduire » ou la touche Échap ramène la grille. Les pads au clavier et Espace (lecture) marchent toujours en plein écran.
 
 # Découper en tranches (chop)
@@ -213,40 +220,50 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 - « ✂ Aux temps » : une tranche par temps ; « ✂ Aux mesures » : une tranche par mesure de 4 temps, sur les repères bleus (voir « Repères de temps et de mesure »). Une levée d'au moins un demi-temps avant le premier repère a sa propre tranche.",
     },
     Chapter {
-        title: "9. Table de mixage, Filtre & mix, Égaliseur, Effets",
+        title: "9. Table de mixage et inspecteur (son, égaliseur, filtre, effets)",
         body: "# La table de mixage (toutes les pistes d'un coup)
-La touche « TABLE DE MIXAGE », sous la grille à droite de la molette de vélocité, ouvre un écran de console de studio (inspiré des grandes tables SSL) : une tranche verticale par piste du séquenceur, et la tranche MASTER à droite.
+La touche « TABLE DE MIXAGE », dans la barre du haut à droite de la molette de vélocité, ouvre un écran de console de studio (inspiré des grandes tables SSL) : une tranche verticale par piste du séquenceur, et la tranche MASTER à droite.
 - De haut en bas, chaque tranche a : le numéro de piste, l'égaliseur (bouton EQ pour l'activer, puis 4 boutons de couleur : rouge = aigus, vert = hauts-médiums, bleu = bas-médiums, brun = graves, de −15 à +15 dB), les envois RÉVERB et DELAY, le panoramique PAN (G / D), les boutons M (mute) et S (solo), le long fader de volume avec son vu-mètre, et le nom du son.
 - Glisse un bouton ou un fader vers le haut pour monter (Maj = réglage fin), ou utilise la molette. Double-clic : retour à la valeur normale (0 dB, centre, égaliseur à plat).
 - Le vu-mètre de chaque piste s'allume en vert, jaune au-dessus de −6 dB et rouge au-dessus de 0 dB ; le trait qui reste en haut un instant est la crête.
-- Clique sur le nom d'une piste pour choisir ce pad dans le panneau du bas.
-- Tranche MASTER : retours de la réverbération et du delay (leur réglage fin est dans l'onglet Effets), fader de volume général et vu-mètre stéréo G / D. Si le son sature, la bande du bas affiche « SATURE ! » en rouge : baisse le master ou les pistes les plus fortes.
+- Clique sur le nom d'une piste pour choisir ce pad (panneau du bas et inspecteur).
+- Tranche MASTER : retours de la réverbération et du delay (leur réglage fin est dans l'inspecteur, section Effets › « Réverbération et delay »), fader de volume général et vu-mètre stéréo G / D. Si le son sature, la bande du bas affiche « SATURE ! » en rouge : baisse le master ou les pistes les plus fortes.
 - Les touches REC, STOP, PLAY et PAUSE sont aussi en haut de l'écran, et les pads au clavier marchent toujours.
 - « ◀ Séquenceur » ou la touche Échap ramène la grille.
-- Ce sont les mêmes réglages que dans les onglets Filtre & mix, Égaliseur et Effets, et que le petit bouton de volume de la grille : tout est gardé dans le projet, s'entend à l'export et s'annule avec Cmd+Z.
+- Ce sont les mêmes réglages que dans l'inspecteur et que le petit bouton de volume de la grille : tout est gardé dans le projet, s'entend à l'export et s'annule avec Cmd+Z.
 
-# Onglet « 🎚 Filtre & mix » (pour le pad sélectionné)
-- Volume (aussi réglable avec le petit bouton rond au début de la ligne, dans la grille), Panoramique (gauche / droite).
+# L'inspecteur (à droite, pour le pad sélectionné)
+Il regroupe tous les réglages du pad choisi, en sections qu'un clic sur le titre ouvre ou ferme. Fermée, une section montre ses réglages en résumé (« Son · +0.0 dB · +0.0 dt »). En haut : le numéro et le nom du pad, la durée du son et celle de la zone jouée.
+
+# Section Son
+- Volume (aussi réglable avec le petit bouton rond au début de la ligne, dans la grille), Pan (gauche / droite).
 - Accord : de −24 à +24 demi-tons. Sur la SP-1200, le son change de hauteur à la manière de la machine (avec son grain). Pour un réglage fin façon platine (±8 %), utilise la réglette de vitesse à droite de la forme d'onde (onglet Sample).
+- « ⟲ Boucle » : la zone DÉBUT–FIN se répète jusqu'au coup suivant ou à l'arrêt.
+
+# Section Tempo du son
+Le tempo du sample, « Appliquer au projet », « Caler le son sur le projet » et la boucle auto (chapitre 8).
+
+# Section Enveloppe
 - Fondu d'entrée : le son monte en douceur depuis le silence (de « aucun » à 5 s).
 - Fondu de sortie (fade out) : le son s'éteint en douceur avant la fin de sa zone DÉBUT–FIN. Pour un son en boucle, c'est la durée d'extinction quand tu appuies sur STOP. Le bouton « 0 » enlève le fondu.
 - Même sans réglage, un mini-fondu de 5 ms évite les clics quand une boucle est relancée, au STOP et quand toutes les voix sont prises.
-- Filtre : passe-bas, passe-haut ou passe-bande, avec fréquence et résonance.
-- Envoi réverbération et Envoi delay : la quantité de son envoyée vers les effets.
 
-# Onglet « 📈 Égaliseur » (pour le pad sélectionné)
+# Section Filtre
+- Passe-bas, passe-haut ou passe-bande, avec fréquence et résonance.
+
+# Section Effets
+- Reverb et Delay : la quantité de son de ce pad envoyée vers la réverbération et le delay.
+- « Réverbération et delay (communs à tous les pads) » : réverbération (taille, amortissement, niveau) et delay calé sur le tempo (1/4, 1/8 pointée, 1/8, 1/16 ; répétitions, niveau).
+
+# Section Égaliseur
 L'égaliseur (EQ) monte ou baisse certaines fréquences du son : plus de graves, moins de « boue », plus de brillance…
 - 4 bandes : 1 Graves (tout ce qui est sous la fréquence), 2 Bas-médiums et 3 Hauts-médiums (une cloche autour de la fréquence), 4 Aigus (tout ce qui est au-dessus). Chaque bande va de −15 à +15 dB.
 - La courbe montre l'effet de l'égaliseur ; en gris derrière, le spectre de la zone DÉBUT–FIN du son, pour voir où est son énergie.
 - Tire un point numéroté : gauche-droite change la fréquence, haut-bas le gain. Molette sur le point 2 ou 3 : cloche plus large ou plus étroite. Double clic sur un point : retour à 0 dB.
-- Les mêmes réglages existent en curseurs sous la courbe (Gain, Fréq., Largeur), avec un bouton « 0 » par bande.
+- Sous la courbe, un curseur de gain par bande. Quand l'inspecteur est très large, les curseurs Fréquence et Largeur apparaissent aussi.
 - « Égaliseur actif » : décoche pour comparer avec le son d'origine. « ⟲ Remettre à plat » remet tout à 0 dB.
-- Préréglages : Plus de punch, Moins boueux, Plus brillant, Radio / téléphone, À plat.
-- L'égaliseur passe avant le filtre de l'onglet Filtre & mix. Il est gardé dans le projet et s'entend à l'export.
-
-# Onglet « ✨ Effets » (communs à tous les pads)
-- Réverbération : niveau, taille, amortissement.
-- Delay calé sur le tempo (1/4, 1/8 pointée, 1/8, 1/16) : niveau et répétitions.",
+- « Préréglage ▾ » : Plus de punch, Moins boueux, Plus brillant, Radio / téléphone, À plat.
+- L'égaliseur passe avant le filtre. Il est gardé dans le projet et s'entend à l'export.",
     },
     Chapter {
         title: "10. Enregistrer un son",
@@ -275,11 +292,12 @@ Le choix de machine et la case Couleur sont gardés d'un lancement à l'autre.",
     Chapter {
         title: "12. Projets, sauvegarde et export",
         body: "# Projets
-- « 🗋 Nouveau projet » : repart de zéro en un clic. La lecture s'arrête, toutes les séquences et le song sont effacés (il reste une « Séquence 1 » vide d'une mesure), tous les pads sont vidés (les sons de démo aussi) et le tempo, le swing et les effets reviennent à leurs valeurs de départ (92 BPM, swing 58 %). La machine, la case Couleur et le skin ne changent pas. Pense à enregistrer avant si tu veux garder ton travail. Cmd+Z remet tout comme avant.
+Tout est dans le menu « ☰ Fichier », en haut à droite.
+- « 🗋 Nouveau projet » (Cmd+N) : repart de zéro en un clic. La lecture s'arrête, toutes les séquences et le song sont effacés (il reste une « Séquence 1 » vide d'une mesure), tous les pads sont vidés (les sons de démo aussi) et le tempo, le swing et les effets reviennent à leurs valeurs de départ (92 BPM, swing 58 %). La machine, la case Couleur et le skin ne changent pas. Pense à enregistrer avant si tu veux garder ton travail. Cmd+Z remet tout comme avant.
 - « 💾 Enregistrer le projet » (Cmd+S) : enregistre séquences, song, sons et réglages dans un fichier .mpcproj. Tous les sons sont copiés dans un dossier « nom-du-projet_sons » à côté du fichier : tu peux déplacer ou supprimer les fichiers d'origine, ou copier le projet sur un autre Mac (le .mpcproj et son dossier _sons ensemble), rien ne manquera.
 - Si un son reste introuvable à l'ouverture, l'app le cherche aussi dans le dossier _sons et à côté du projet.
-- « Enregistrer sous… » : une copie sous un autre nom.
-- « 📁 Ouvrir un projet » : reprend un projet enregistré.
+- « Enregistrer sous… » (Cmd+Maj+S) : une copie sous un autre nom.
+- « 📁 Ouvrir un projet » (Cmd+O) : reprend un projet enregistré.
 
 # Sauvegarde automatique
 - Ta session est sauvegardée toutes les 30 secondes et à la fermeture de l'app, sans que tu aies rien à faire.
@@ -291,7 +309,7 @@ Le choix de machine et la case Couleur sont gardés d'un lancement à l'autre.",
 - Cmd+Maj+Z (ou Cmd+Y) rétablit. Les boutons ↶ ↷ font la même chose.
 
 # Exporter
-- « ⬇ Exporter l'audio » : WAV, AIFF, FLAC ou MP3 320 kb/s. La séquence courante est rendue 4 fois en boucle ; en mode Song, le morceau entier.
+- « ☰ Fichier › ⬇ Exporter l'audio » : WAV, AIFF, FLAC ou MP3 320 kb/s. La séquence courante est rendue 4 fois en boucle ; en mode Song, le morceau entier.
 - « 📄 Grille texte » : enregistre la séquence sous forme de texte (une ligne par pad, des x pour les coups), ou en ouvre une dans la séquence courante.",
     },
     Chapter {
@@ -308,7 +326,7 @@ Choisis une sortie MIDI : la séquence y est envoyée pendant la lecture, avec l
     Chapter {
         title: "14. Skins, réglages et mises à jour",
         body: "# Skins
-En haut : « Gris anthracite », « Noir » ou « Clair ». Le skin, la machine et la case Couleur sont gardés d'un lancement à l'autre.
+Menu « ☰ Fichier › 🎨 Skin » : « Gris anthracite », « Noir » ou « Clair ». Le skin, la machine et la case Couleur sont gardés d'un lancement à l'autre.
 
 # Mises à jour
 - La version installée est affichée en haut à droite.
@@ -630,6 +648,20 @@ mod tests {
     }
 
     #[test]
+    fn studio_layout_is_documented() {
+        // L'inspecteur à droite (chapitre 9) et le menu Fichier (chapitre 12).
+        assert!(search("inspecteur egaliseur filtre")
+            .iter()
+            .any(|h| h.chapter == 8));
+        assert!(search("fichier enregistrer sous")
+            .iter()
+            .any(|h| h.chapter == 11));
+        assert!(search("barre du haut inspecteur")
+            .iter()
+            .any(|h| h.chapter == 1));
+    }
+
+    #[test]
     fn mixer_is_documented() {
         assert!(search("table de mixage").iter().any(|h| h.chapter == 8));
         assert!(search("vu-metre").iter().any(|h| h.chapter == 8));
@@ -666,7 +698,7 @@ mod tests {
         let p = h
             .passages
             .iter()
-            .find(|p| p.line.starts_with("Active"))
+            .find(|p| p.line.starts_with("Dans la barre de la séquence, active"))
             .unwrap();
         assert_eq!(p.section, "Note Repeat");
     }

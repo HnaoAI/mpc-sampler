@@ -1,4 +1,4 @@
-//! Fenêtre principale : transport, grille de pas cliquable, chargement des samples.
+//! Fenêtre principale (disposition « Studio ») : barre du haut, grille de pas cliquable, panneau du sample en bas, inspecteur du pad à droite.
 //!
 //! - Clic gauche sur une case : pose ou enlève un coup.
 //! - Clic droit (ou Maj + clic) : accent.
@@ -24,8 +24,7 @@ use eframe::egui::{self, Color32, CornerRadius, Sense, Stroke, Vec2};
 use crate::audio::{self, AudioOutput};
 use crate::dsp::ColourParams;
 use crate::engine::{self, Command, Controller, Engine, FxParams, PadParams, RepeatHit};
-use crate::formats::{self, ExportFormat};
-use crate::fx::{DelayDivision, FilterType};
+use crate::formats;
 use crate::help;
 use crate::machine::Machine;
 use crate::midi::{self, MidiInputs, MidiOut};
@@ -220,9 +219,6 @@ fn compute_peaks(data: &[f32]) -> Vec<(f32, f32)> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Sample,
-    Mix,
-    Eq,
-    Effects,
     Record,
     Song,
     Midi,
@@ -288,7 +284,7 @@ pub struct App {
     flash: [Option<Instant>; NUM_PADS],
     selected: usize,
     tab: Tab,
-    /// Panneau du bas (Sample, Filtre & mix…) agrandi sur toute la fenêtre.
+    /// Panneau du bas (Sample, Enregistrer…) agrandi sur toute la fenêtre.
     editor_full: bool,
     /// Écran « Table de mixage » affiché à la place de la grille et du panneau du bas.
     mixer_open: bool,
@@ -296,7 +292,7 @@ pub struct App {
     meters: Arc<[AtomicU32; engine::METERS]>,
     meter_state: mixer::Meters,
     mixer_wheel_acc: f32,
-    /// Spectre du son du pad sélectionné, pour l'onglet Égaliseur.
+    /// Spectre du son du pad sélectionné, pour la section Égaliseur de l'inspecteur.
     eq_spectrum: eq_tab::SpectrumCache,
     fx: FxParams,
     onset_sensitivity: f32,
@@ -385,6 +381,7 @@ fn zone_in_source(start: usize, end: usize, full_len: usize, src_len: usize) -> 
 }
 
 mod eq_tab;
+mod inspector;
 mod mixer;
 #[cfg(feature = "stems")]
 mod stems_tab;
@@ -438,7 +435,7 @@ pub fn find_resource(name: &str) -> Option<PathBuf> {
 pub fn run(kit: Option<PathBuf>) -> Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1220.0, 900.0])
+            .with_inner_size([1400.0, 900.0])
             .with_title(format!("MPC Sampler {}", update::VERSION)),
         ..Default::default()
     };
@@ -1406,249 +1403,6 @@ impl App {
             });
     }
 
-    fn transport_ui(&mut self, ui: &mut egui::Ui) {
-        let pal = self.skin.palette();
-        egui::Frame::new()
-            .fill(pal.deck)
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(egui::Margin::symmetric(12, 10))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    // Écran LCD
-                    ui.vertical(|ui| {
-                        ui.add_space(14.0);
-                        skin::lcd(ui, &self.lcd_lines());
-                    });
-                    ui.add_space(14.0);
-                    // Réglages
-                    ui.vertical(|ui| {
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            ui.label("Tempo");
-                            if ui
-                                .add(
-                                    egui::DragValue::new(&mut self.bpm)
-                                        .range(30.0..=300.0)
-                                        .speed(0.5)
-                                        .suffix(" BPM"),
-                                )
-                                .changed()
-                            {
-                                self.ctrl.send(Command::SetTempo(self.bpm));
-                            }
-                            ui.separator();
-                            ui.label("Swing");
-                            let clock = self.machine.clock();
-                            let (lo, hi) = clock.swing_range();
-                            if ui
-                                .add(
-                                    egui::Slider::new(&mut self.swing, lo..=hi)
-                                        .step_by(1.0)
-                                        .suffix(" %"),
-                                )
-                                .on_hover_text(match clock.swing_steps {
-                                    Some(_) => "SP-1200 : 50, 54, 58, 63, 67 ou 71 %",
-                                    None => "De 50 % (droit) à 75 %",
-                                })
-                                .changed()
-                            {
-                                self.swing = clock.snap_swing(self.swing);
-                                self.ctrl.send(Command::SetSwing(self.swing));
-                            }
-                        });
-                        ui.add_space(6.0);
-                        ui.horizontal(|ui| {
-                            let nr_fill = if self.note_repeat {
-                                Color32::from_rgb(40, 120, 190)
-                            } else {
-                                ui.visuals().widgets.inactive.weak_bg_fill
-                            };
-                            if ui
-                                .add_sized(
-                                    [110.0, 24.0],
-                                    egui::Button::new("🔁 Note Repeat").fill(nr_fill),
-                                )
-                                .on_hover_text("Tant qu'un pad est tenu (touche, souris ou MIDI), il se répète au rythme choisi")
-                                .clicked()
-                            {
-                                self.set_note_repeat(!self.note_repeat);
-                            }
-                            let mut rate = self.repeat_rate;
-                            egui::ComboBox::from_id_salt("repeat-rate")
-                                .width(60.0)
-                                .selected_text(rate.label())
-                                .show_ui(ui, |ui| {
-                                    for q in Quantize::ALL.into_iter().filter(|q| *q != Quantize::Off) {
-                                        ui.selectable_value(&mut rate, q, q.label());
-                                    }
-                                });
-                            if rate != self.repeat_rate {
-                                self.repeat_rate = rate;
-                                self.ctrl.send(Command::SetRepeatRate(rate.ticks()));
-                            }
-                            ui.separator();
-                            if ui
-                                .checkbox(&mut self.song_mode, "Mode Song")
-                                .on_hover_text("Enchaîner les séquences dans l'ordre de l'onglet « Song »")
-                                .changed()
-                            {
-                                self.push_arrangement();
-                            }
-                        });
-                        ui.add_space(6.0);
-                        ui.horizontal(|ui| {
-                            ui.label("Machine");
-                            let before = self.machine;
-                            egui::ComboBox::from_id_salt("machine")
-                                .selected_text(self.machine.label())
-                                .show_ui(ui, |ui| {
-                                    for m in Machine::ALL {
-                                        ui.selectable_value(&mut self.machine, m, m.label())
-                                            .on_hover_text(m.summary());
-                                    }
-                                })
-                                .response
-                                .on_hover_text(self.machine.summary());
-                            if self.machine != before {
-                                self.swing = self.machine.clock().snap_swing(self.swing);
-                                self.ctrl.send(Command::SetMachine(self.machine));
-                                self.ctrl.send(Command::SetSwing(self.swing));
-                                if self.colour_on {
-                                    self.reprepare_all();
-                                }
-                                self.save_prefs();
-                                self.status = format!(
-                                    "Machine : {} ({})",
-                                    self.machine.label(),
-                                    self.machine.summary()
-                                );
-                            }
-                            if ui
-                                .checkbox(&mut self.colour_on, "Couleur")
-                                .on_hover_text("Son de la machine choisie ; décoché = son d'origine")
-                                .changed()
-                            {
-                                self.reprepare_all();
-                                self.save_prefs();
-                            }
-                            ui.separator();
-                            ui.label("Skin");
-                            for sk in Skin::ALL {
-                                if ui.selectable_label(self.skin == sk, sk.label()).clicked() && self.skin != sk {
-                                    self.skin = sk;
-                                    sk.apply(ui.ctx());
-                                    self.save_prefs();
-                                }
-                            }
-                        });
-                    });
-                    // Numéro de version en haut à droite, et le bouton Aide juste en dessous.
-                    ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(ui.available_width(), 22.0),
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| self.version_ui(ui),
-                        );
-                        if ui
-                            .button("❓ Aide")
-                            .on_hover_text("Le mode d'emploi du sampler")
-                            .clicked()
-                        {
-                            self.help_open = !self.help_open;
-                        }
-                    });
-                });
-            });
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            if ui
-                .button("🗋 Nouveau projet")
-                .on_hover_text("Tout vider : séquences, song, pads et sons de démo (Cmd+Z pour revenir en arrière)")
-                .clicked()
-            {
-                self.new_project();
-            }
-            if ui.button("📁 Ouvrir un projet").clicked() {
-                if let Some(p) = rfd::FileDialog::new()
-                    .add_filter("Projet MPC Sampler", &["mpcproj"])
-                    .pick_file()
-                {
-                    self.open_project(&p);
-                }
-            }
-            if ui
-                .button("💾 Enregistrer le projet")
-                .on_hover_text("Séquences, song, sons, réglages (⌘S)")
-                .clicked()
-            {
-                self.save_project_dialog(false);
-            }
-            if ui.button("Enregistrer sous…").clicked() {
-                self.save_project_dialog(true);
-            }
-            ui.separator();
-            if ui.button("🗁 Charger un kit (dossier)").clicked() {
-                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                    self.load_kit(&dir);
-                }
-            }
-            ui.menu_button("⬇ Exporter l'audio", |ui| {
-                for fmt in ExportFormat::ALL {
-                    if ui.button(fmt.label()).clicked() {
-                        ui.close();
-                        let ext = fmt.extension();
-                        if let Some(mut p) = rfd::FileDialog::new()
-                            .add_filter(fmt.label(), &[ext])
-                            .set_file_name(format!("boucle.{ext}"))
-                            .save_file()
-                        {
-                            if ExportFormat::from_path(&p) != Some(fmt) {
-                                p.set_extension(ext);
-                            }
-                            self.export(&p);
-                        }
-                    }
-                }
-            });
-            ui.menu_button("📄 Grille texte", |ui| {
-                if ui.button("Ouvrir dans la séquence courante…").clicked() {
-                    ui.close();
-                    if let Some(p) = rfd::FileDialog::new()
-                        .add_filter("Grille", &["txt"])
-                        .pick_file()
-                    {
-                        match std::fs::read_to_string(&p)
-                            .map_err(anyhow::Error::from)
-                            .and_then(|t| Pattern::parse(&t))
-                        {
-                            Ok(mut pat) => {
-                                pat.name = self.seq().name.clone();
-                                *self.seq_mut() = pat;
-                                self.push_arrangement();
-                                self.status = format!("Grille ouverte : {}", p.display());
-                            }
-                            Err(e) => self.status = format!("Erreur : {e:#}"),
-                        }
-                    }
-                }
-                if ui.button("Enregistrer la séquence courante…").clicked() {
-                    ui.close();
-                    if let Some(p) = rfd::FileDialog::new()
-                        .add_filter("Grille", &["txt"])
-                        .set_file_name("boucle.txt")
-                        .save_file()
-                    {
-                        self.status = match std::fs::write(&p, self.seq().to_text()) {
-                            Ok(()) => format!("Grille enregistrée : {}", p.display()),
-                            Err(e) => format!("Erreur : {e}"),
-                        };
-                    }
-                }
-            });
-        });
-    }
-
     fn set_note_repeat(&mut self, on: bool) {
         self.note_repeat = on;
         self.repeat_flag.store(on, Ordering::Relaxed);
@@ -1731,7 +1485,7 @@ impl App {
 
     /// Barre de la séquence : choix parmi 99, nom, longueur, quantification, vélocité.
     fn sequence_bar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(!self.undo.is_empty(), egui::Button::new("↶"))
                 .on_hover_text("Annuler la dernière opération (Cmd+Z)")
@@ -1819,9 +1573,15 @@ impl App {
                 self.push_arrangement();
             }
             ui.separator();
-            ui.label("Vélocité");
-            ui.add(egui::DragValue::new(&mut self.default_velocity).range(1..=127))
-                .on_hover_text("Force des coups posés à la souris et joués au clavier");
+            self.note_repeat_ui(ui);
+            ui.separator();
+            if ui
+                .checkbox(&mut self.song_mode, "Mode Song")
+                .on_hover_text("Enchaîner les séquences dans l'ordre de l'onglet « Song »")
+                .changed()
+            {
+                self.push_arrangement();
+            }
             ui.separator();
             if ui.button("🗑 Effacer").on_hover_text("Vider cette séquence").clicked() {
                 self.seq_mut().notes.clear();
@@ -1834,9 +1594,6 @@ impl App {
         ui.horizontal(|ui| {
             for (t, label) in [
                 (Tab::Sample, "〰 Sample"),
-                (Tab::Mix, "🎚 Filtre & mix"),
-                (Tab::Eq, "📈 Égaliseur"),
-                (Tab::Effects, "✨ Effets"),
                 (Tab::Record, "🎙 Enregistrer"),
                 (Tab::Song, "🎼 Song"),
                 (Tab::Midi, "🎹 MIDI"),
@@ -1853,7 +1610,7 @@ impl App {
             } else {
                 &self.pads[pad].name
             };
-            if matches!(self.tab, Tab::Sample | Tab::Mix | Tab::Eq | Tab::Record) {
+            if matches!(self.tab, Tab::Sample | Tab::Record) {
                 ui.strong(format!("Pad {} : {}", pad + 1, name));
             }
             #[cfg(feature = "stems")]
@@ -1874,9 +1631,6 @@ impl App {
         ui.separator();
         match self.tab {
             Tab::Sample => self.sample_tab(ui),
-            Tab::Mix => self.mix_tab(ui),
-            Tab::Eq => self.eq_tab(ui),
-            Tab::Effects => self.fx_tab(ui),
             Tab::Record => self.record_tab(ui),
             Tab::Song => self.song_tab(ui),
             Tab::Midi => self.midi_tab(ui),
@@ -2079,7 +1833,7 @@ impl App {
 
     fn sample_tab(&mut self, ui: &mut egui::Ui) {
         let pad = self.selected;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("📂 Charger un son").clicked() {
                 if let Some(p) = rfd::FileDialog::new()
                     .add_filter("Audio", formats::READ_EXTENSIONS)
@@ -2105,17 +1859,6 @@ impl App {
                 .clicked()
             {
                 self.ctrl.send(Command::StopPad(pad));
-            }
-            let mut looping = self.pads[pad].looping;
-            if ui
-                .checkbox(&mut looping, "Boucle")
-                .on_hover_text(
-                    "Rejoue la zone en boucle jusqu'au coup suivant sur ce pad ou à l'arrêt",
-                )
-                .changed()
-            {
-                self.pads[pad].looping = looping;
-                self.apply_region(pad);
             }
             #[cfg(feature = "stems")]
             {
@@ -2287,9 +2030,9 @@ impl App {
         });
     }
 
-    /// Ligne « Tempo du son » au-dessus de la forme d'onde : BPM détecté de la zone DÉBUT–FIN,
-    /// fiabilité, ×2 / ÷2 et bouton pour en faire le tempo du projet.
-    fn tempo_ui(&mut self, ui: &mut egui::Ui, full: &Arc<Sample>) {
+    /// Recalcule le tempo du son du pad choisi (zone DÉBUT–FIN) s'il a changé. Appelé à chaque
+    /// image, même section « Tempo du son » repliée : les repères temps / mesures en dépendent.
+    fn refresh_tempo(&mut self, ui: &egui::Ui, full: &Arc<Sample>) {
         let pad = self.selected;
         let (start, end) = (
             self.pads[pad].start,
@@ -2305,11 +2048,18 @@ impl App {
                 .flatten();
             self.tempo = Some((key, est, 1.0));
         }
+    }
+
+    /// Section « Tempo du son » de l'inspecteur : BPM détecté de la zone DÉBUT–FIN,
+    /// fiabilité, ×2 / ÷2 et bouton pour en faire le tempo du projet.
+    fn tempo_ui(&mut self, ui: &mut egui::Ui, full: &Arc<Sample>) {
+        let pad = self.selected;
+        self.refresh_tempo(ui, full);
         let Some((_, est, factor)) = &mut self.tempo else {
             return;
         };
         let mut stretch_request = None;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new("Tempo du son").strong());
             let Some(est) = *est else {
                 ui.label(
@@ -2507,7 +2257,7 @@ impl App {
             Some(b) => (b, "tempo du son"),
             None => (self.bpm, "tempo du projet : le son n'en a pas"),
         };
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new("Boucle auto").strong());
             let (start, end) = (
                 self.pads[pad].start,
@@ -2828,7 +2578,7 @@ impl App {
         let pad = self.selected;
         let full = self.pads[pad].full.clone();
         if let Some(full) = &full {
-            self.tempo_ui(ui, full);
+            self.refresh_tempo(ui, full);
             let len = full.data.len().max(1);
             self.wave_view.for_sound(pad, len);
             let (start, end) = (self.pads[pad].start, self.pads[pad].end);
@@ -2884,7 +2634,8 @@ impl App {
             // Place pour les touches PLAY / STOP d'écoute sous la forme d'onde.
             (2000.0, 52.0 + LISTEN_KEYS_HEIGHT)
         } else {
-            (260.0, 52.0)
+            // Piste Studio : la forme d'onde prend toute la hauteur du panneau du bas.
+            (2000.0, 52.0)
         };
         // Avec un son, assez de hauteur pour que la réglette de vitesse reste maniable
         // (le panneau défile au besoin).
@@ -3179,151 +2930,6 @@ impl App {
                     v.clamp();
                 }
             }
-        }
-    }
-
-    fn mix_tab(&mut self, ui: &mut egui::Ui) {
-        let pad = self.selected;
-        let mut p = self.pads[pad].params;
-        egui::Grid::new("mix")
-            .num_columns(2)
-            .spacing([16.0, 8.0])
-            .show(ui, |ui| {
-                ui.label("Volume");
-                ui.add(
-                    egui::Slider::new(&mut p.volume, 0.0..=2.0).custom_formatter(|v, _| {
-                        format!("{:+.1} dB", 20.0 * (v.max(1e-4)).log10())
-                    }),
-                );
-                ui.end_row();
-                ui.label("Panoramique");
-                ui.add(
-                    egui::Slider::new(&mut p.pan, -1.0..=1.0).custom_formatter(|v, _| {
-                        if v.abs() < 0.01 {
-                            "centre".into()
-                        } else if v < 0.0 {
-                            format!("G {:.0}", -v * 100.0)
-                        } else {
-                            format!("D {:.0}", v * 100.0)
-                        }
-                    }),
-                );
-                ui.end_row();
-                ui.label("Accord");
-                ui.horizontal(|ui| {
-                    ui.add(
-                        egui::Slider::new(&mut p.tune, -24.0..=24.0)
-                            .step_by(0.1)
-                            .custom_formatter(|v, _| {
-                                if v.abs() < 0.05 {
-                                    "0 demi-ton".into()
-                                } else {
-                                    format!("{v:+.1} demi-tons")
-                                }
-                            }),
-                    )
-                    .on_hover_text(
-                        "Relit le son plus vite (plus aigu, plus court) ou plus lentement. \
-                         En SP-1200, sans interpolation : grain et repliement d'origine.",
-                    );
-                    if ui
-                        .small_button("0")
-                        .on_hover_text("Hauteur d'origine")
-                        .clicked()
-                    {
-                        p.tune = 0.0;
-                    }
-                });
-                ui.end_row();
-                fade_row(
-                    ui,
-                    "Fondu d'entrée",
-                    &mut p.fade_in_ms,
-                    "Le son monte en douceur depuis le silence au lieu de démarrer d'un coup.",
-                );
-                ui.end_row();
-                fade_row(
-                    ui,
-                    "Fondu de sortie",
-                    &mut p.fade_out_ms,
-                    "Le son s'éteint en douceur avant la fin de sa zone (DÉBUT–FIN). \
-                     Pour un son en boucle, il s'éteint ainsi quand vous appuyez sur STOP.",
-                );
-                ui.end_row();
-                ui.label("Filtre");
-                ui.horizontal(|ui| {
-                    for f in FilterType::ALL {
-                        ui.selectable_value(&mut p.filter, f, f.label());
-                    }
-                });
-                ui.end_row();
-                ui.label("Fréquence");
-                ui.add_enabled(
-                    p.filter != FilterType::Off,
-                    egui::Slider::new(&mut p.cutoff_hz, 20.0..=20_000.0)
-                        .logarithmic(true)
-                        .suffix(" Hz"),
-                );
-                ui.end_row();
-                ui.label("Résonance");
-                ui.add_enabled(
-                    p.filter != FilterType::Off,
-                    egui::Slider::new(&mut p.resonance, 0.0..=1.0),
-                );
-                ui.end_row();
-                ui.label("Envoi réverbération");
-                ui.add(egui::Slider::new(&mut p.reverb_send, 0.0..=1.0));
-                ui.end_row();
-                ui.label("Envoi delay");
-                ui.add(egui::Slider::new(&mut p.delay_send, 0.0..=1.0));
-                ui.end_row();
-            });
-        if p != self.pads[pad].params {
-            self.pads[pad].params = p;
-            self.apply_params(pad);
-        }
-    }
-
-    fn fx_tab(&mut self, ui: &mut egui::Ui) {
-        let mut fx = self.fx;
-        ui.columns(2, |cols| {
-            cols[0].heading("Réverbération");
-            egui::Grid::new("rev")
-                .num_columns(2)
-                .show(&mut cols[0], |ui| {
-                    ui.label("Taille");
-                    ui.add(egui::Slider::new(&mut fx.reverb_size, 0.0..=1.0));
-                    ui.end_row();
-                    ui.label("Amortissement");
-                    ui.add(egui::Slider::new(&mut fx.reverb_damp, 0.0..=1.0));
-                    ui.end_row();
-                    ui.label("Niveau");
-                    ui.add(egui::Slider::new(&mut fx.reverb_level, 0.0..=1.0));
-                    ui.end_row();
-                });
-            cols[1].heading("Delay (calé sur le tempo)");
-            egui::Grid::new("del")
-                .num_columns(2)
-                .show(&mut cols[1], |ui| {
-                    ui.label("Durée");
-                    ui.horizontal(|ui| {
-                        for d in DelayDivision::ALL {
-                            ui.selectable_value(&mut fx.delay_division, d, d.label());
-                        }
-                    });
-                    ui.end_row();
-                    ui.label("Répétitions");
-                    ui.add(egui::Slider::new(&mut fx.delay_feedback, 0.0..=0.9));
-                    ui.end_row();
-                    ui.label("Niveau");
-                    ui.add(egui::Slider::new(&mut fx.delay_level, 0.0..=1.0));
-                    ui.end_row();
-                });
-        });
-        ui.label(egui::RichText::new("Chaque pad envoie plus ou moins de son vers ces effets : réglez-le dans l'onglet « Filtre & mix ».").weak());
-        if fx != self.fx {
-            self.fx = fx;
-            self.ctrl.send(Command::SetFx(fx));
         }
     }
 
@@ -4018,24 +3624,6 @@ impl App {
             }});
     }
 
-    /// Touche qui ouvre la table de mixage, entre la grille et le panneau du bas.
-    fn mixer_key_ui(&mut self, ui: &mut egui::Ui) {
-        let pal = self.skin.palette();
-        let skin = self.skin;
-        let clicked = egui::Frame::new()
-            .fill(pal.well)
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(egui::Margin::symmetric(6, 0))
-            .show(ui, |ui| mixer::mixer_key(ui, skin))
-            .inner
-            .on_hover_text("Table de mixage : volume, égaliseur, panoramique, effets, mute et solo de chaque piste, avec vu-mètres")
-            .clicked();
-        if clicked {
-            self.mixer_open = true;
-            self.editor_full = false;
-        }
-    }
-
     /// Numéro de version (en bas à droite) et bouton de recherche de mise à jour.
     fn version_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
@@ -4302,6 +3890,7 @@ impl eframe::App for App {
             let mut up: Vec<usize> = Vec::new();
             let mut space = false;
             let mut save = false;
+            let (mut save_as, mut new_key, mut open_key) = (false, false, false);
             let (mut undo_key, mut redo_key) = (false, false);
             ctx.input(|i| {
                 for ev in &i.events {
@@ -4315,7 +3904,15 @@ impl eframe::App for App {
                     } = ev
                     {
                         if modifiers.command || modifiers.ctrl {
-                            save |= *pressed && *key == egui::Key::S;
+                            if *pressed && *key == egui::Key::S {
+                                if modifiers.shift {
+                                    save_as = true;
+                                } else {
+                                    save = true;
+                                }
+                            }
+                            new_key |= *pressed && *key == egui::Key::N;
+                            open_key |= *pressed && *key == egui::Key::O;
                             if *pressed && *key == egui::Key::Z {
                                 if modifiers.shift {
                                     redo_key = true;
@@ -4344,8 +3941,14 @@ impl eframe::App for App {
             if space {
                 self.toggle_play();
             }
-            if save {
-                self.save_project_dialog(false);
+            if save || save_as {
+                self.save_project_dialog(save_as);
+            }
+            if new_key {
+                self.new_project();
+            }
+            if open_key {
+                self.open_project_dialog();
             }
             if undo_key {
                 self.undo();
@@ -4424,6 +4027,18 @@ impl eframe::App for App {
             }
         }
         self.poll_meters(&ctx);
+        if !self.mixer_open {
+            // Piste Studio : une seule barre en haut, l'inspecteur du pad choisi à droite.
+            egui::Panel::top("topbar")
+                .frame(egui::Frame::new().fill(self.skin.palette().deck))
+                .show(ui, |ui| self.top_bar_ui(ui));
+            egui::Panel::right("inspector")
+                .resizable(true)
+                .default_size(320.0)
+                .min_size(270.0)
+                .max_size(520.0)
+                .show(ui, |ui| self.inspector_ui(ui));
+        }
         if self.mixer_open {
             egui::CentralPanel::default().show(ui, |ui| {
                 ui.add_space(4.0);
@@ -4441,44 +4056,30 @@ impl eframe::App for App {
                     .show(ui, |ui| self.editor_ui(ui));
             });
         } else {
+            // Le panneau du bas (forme d'onde) prend au départ toute la hauteur que la grille
+            // laisse libre : barre de la séquence, lignes, « Ajouter une ligne ».
+            let rows = self.visible_rows.min(NUM_PADS) as f32;
+            let grid_h = 60.0 + 18.0 + rows * 26.0 + 14.0 + 34.0 + 24.0;
+            let half = (ui.available_height() - grid_h).max(300.0);
             egui::Panel::bottom("editor")
                 .resizable(true)
-                .default_size(370.0)
+                .default_size(half)
                 .min_size(200.0)
                 .show(ui, |ui| {
                     ui.add_space(4.0);
                     egui::ScrollArea::vertical()
                         .id_salt("editor-scroll")
+                        .auto_shrink([false, false])
                         .show(ui, |ui| self.editor_ui(ui));
                 });
             egui::CentralPanel::default().show(ui, |ui| {
-                self.transport_ui(ui);
-                ui.separator();
                 self.sequence_bar(ui);
                 self.long_sound_hint(ui);
                 ui.separator();
-                // La grille prend la hauteur dont elle a besoin (défilement au-delà) et les
-                // touches de transport se placent juste en dessous, centrées.
-                const KEYS_HEIGHT: f32 = 100.0;
                 egui::ScrollArea::vertical()
                     .id_salt("grid-v")
-                    .auto_shrink([false, true])
-                    .max_height((ui.available_height() - KEYS_HEIGHT).max(120.0))
+                    .auto_shrink([false, false])
                     .show(ui, |ui| self.grid_ui(ui));
-                ui.add_space(4.0);
-                ui.vertical_centered(|ui| {
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(640.0, 96.0),
-                        egui::Layout::left_to_right(egui::Align::Min),
-                        |ui| {
-                            self.transport_keys(ui);
-                            ui.add_space(10.0);
-                            self.velocity_knob_ui(ui);
-                            ui.add_space(10.0);
-                            self.mixer_key_ui(ui);
-                        },
-                    );
-                });
             });
         }
         if self.playing {
