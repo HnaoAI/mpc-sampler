@@ -194,6 +194,16 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 - Pour une autre boucle plus loin dans le son, place d'abord DÉBUT à l'endroit voulu.
 - Bouton grisé : son info-bulle dit pourquoi (son trop court, avec le nombre de mesures disponibles, ou aucun coup après DÉBUT).
 
+# Caler et découper en un clic (boucle sur le tempo du séquenceur)
+- Sous « Boucle auto », la ligne « Caler et découper » fait tout d'un coup : « ✂ 1 mesure », « ✂ 2 mesures » ou « ✂ 4 mesures ».
+- 1. Le son prend le tempo du séquenceur sans changer de hauteur (comme « ⇤ Caler le son sur le projet »). S'il y est déjà, il n'est pas étiré.
+- 2. La boucle part du « 1 » : le premier coup après DÉBUT, ou la poignée jaune si tu l'as placée à la main (voir « Repères de temps et de mesure »).
+- 3. Elle est découpée sur chaque temps : un pad par temps, à partir du pad sélectionné (4 pads pour 1 mesure, 8 pour 2, 16 pour 4 : partir du pad 1 pour 4 mesures).
+- 4. La séquence en cours rejoue les tranches dans l'ordre, chacune sur son temps : tranche 1 sur le temps 1, tranche 2 sur le temps 2… Appuie sur PLAY : la boucle tourne pile en mesure avec le reste. Les autres pistes ne bougent pas ; si la séquence est plus longue que la boucle, la boucle y est répétée, si elle est plus courte, elle est allongée.
+- Comme chaque temps est un coup du séquenceur, la boucle suit si tu changes le tempo du projet ensuite (comme sur une MPC), et tu peux déplacer, effacer ou doubler des temps dans la grille pour refaire le rythme.
+- Vérifie d'abord le tempo du son : s'il est au double ou à la moitié, corrige avec ×2 ou ÷2. Si le son n'a pas de tempo net, il est coupé au tempo du projet sans être étiré.
+- Bouton grisé : son info-bulle dit pourquoi (pas assez de pads après le pad choisi, son trop court, écart de tempo de plus du double). Cmd + Z annule tout d'un coup.
+
 # Régler la boucle à la main
 - La boucle auto n'est qu'un point de départ : glisse DÉBUT (vert) et FIN (rouge) sur la forme d'onde pour la recaler. Zoome (« Début », « Fin ») pour placer chaque marqueur au plus près du coup.
 - « ▶ Écouter » fait tourner la boucle pour vérifier qu'elle s'enchaîne sans à-coup (« ■ Stop » l'arrête) ; le tempo du son est recalculé sur la nouvelle zone.
@@ -228,7 +238,8 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 # Découper en tranches (chop)
 - « Découper la zone en » 2, 4, 8 ou 16 : tranches égales, placées sur ce pad et les suivants.
 - « ✂ Aux attaques » : une tranche par coup détecté. Le curseur « sensibilité » règle combien d'attaques sont trouvées.
-- « ✂ Aux temps » : une tranche par temps ; « ✂ Aux mesures » : une tranche par mesure de 4 temps, sur les repères bleus (voir « Repères de temps et de mesure »). Une levée d'au moins un demi-temps avant le premier repère a sa propre tranche.",
+- « ✂ Aux temps » : une tranche par temps ; « ✂ Aux mesures » : une tranche par mesure de 4 temps, sur les repères bleus (voir « Repères de temps et de mesure »). Une levée d'au moins un demi-temps avant le premier repère a sa propre tranche.
+- Pour caler une boucle sur le tempo du séquenceur, la découper aux temps et la faire rejouer par la séquence en un seul clic : « Caler et découper » (voir plus haut).",
     },
     Chapter {
         title: "9. Table de mixage et inspecteur (son, égaliseur, filtre, effets)",
@@ -252,7 +263,7 @@ Il regroupe tous les réglages du pad choisi, en sections qu'un clic sur le titr
 - « ⟲ Boucle » : la zone DÉBUT–FIN se répète jusqu'au coup suivant ou à l'arrêt.
 
 # Section Tempo du son
-Le tempo du sample, « Appliquer au projet », « Caler le son sur le projet » et la boucle auto (chapitre 8).
+Le tempo du sample, « Appliquer au projet », « Caler le son sur le projet », la boucle auto et « Caler et découper » (chapitre 8).
 
 # Section Enveloppe
 - Fondu d'entrée : le son monte en douceur depuis le silence (de « aucun » à 5 s).

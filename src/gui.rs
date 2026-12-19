@@ -32,7 +32,7 @@ use crate::recorder::{self, Recording};
 use crate::sample::{self, Sample};
 use crate::sequencer::{
     samples_per_tick, song_order, Note, Pattern, Quantize, Sequence, SongStep, MAX_BARS,
-    MAX_SEQUENCES, NUM_PADS, PPQN, TICKS_PER_STEP,
+    MAX_SEQUENCES, NUM_PADS, PPQN, TICKS_PER_BAR, TICKS_PER_STEP,
 };
 use crate::skin::{self, Skin, TransportKey};
 use crate::stretch;
@@ -196,6 +196,9 @@ const AUTOSAVE_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Nombre d'opérations qu'on peut annuler.
 const UNDO_DEPTH: usize = 200;
+/// « Caler et découper » : part d'une mesure qui peut manquer en fin de son (l'étirement
+/// arrondit la durée) sans refuser la boucle — 1 % d'une mesure, quelques millisecondes.
+const LOCK_SLICE_TOLERANCE: f64 = 0.01;
 
 const PEAK_COLUMNS: usize = 1024;
 /// Hauteur réservée aux touches d'écoute PLAY / STOP sous la forme d'onde (plein écran).
@@ -2190,6 +2193,198 @@ impl App {
         }
         let sound_bpm = est.map(|e| e.bpm * *factor);
         self.auto_loop_ui(ui, full, sound_bpm);
+        self.lock_and_slice_ui(ui, full, sound_bpm);
+    }
+
+    /// Ligne « Caler et découper » : en un clic, le son prend le tempo du séquenceur, une boucle
+    /// de `bars` mesures part du « 1 », elle est découpée sur chaque temps (un pad par temps) et
+    /// la séquence rejoue les tranches dans l'ordre, chacune sur son temps.
+    fn lock_and_slice_ui(&mut self, ui: &mut egui::Ui, full: &Arc<Sample>, sound_bpm: Option<f32>) {
+        let pad = self.selected;
+        let mut request = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new("Caler et découper").strong());
+            let from_bpm = sound_bpm.unwrap_or(self.bpm);
+            let ratio = stretch::ratio_for(from_bpm, self.bpm);
+            let anchor = self.beat_grid_of(pad).map_or(self.pads[pad].start, |g| g.0);
+            // Place après le « 1 », une fois le son calé (en mesures au tempo du projet).
+            let after = full.data.len().saturating_sub(anchor) as f64 * ratio;
+            let bar = tempo::bar_seconds(self.bpm) * self.sample_rate as f64;
+            let available = after / bar;
+            for bars in [1usize, 2, 4] {
+                let slices = 4 * bars;
+                let why_not = if !stretch::ratio_ok(ratio) {
+                    Some(format!(
+                        "il faudrait étirer le son plus que ×2 ({from_bpm:.1} → {:.1} BPM) : \
+                         essaie ×2 ou ÷2",
+                        self.bpm
+                    ))
+                } else if pad + slices > NUM_PADS {
+                    Some(format!(
+                        "il faut {slices} pads libres à partir du pad {} : choisis un pad plus haut",
+                        pad + 1
+                    ))
+                } else if available + LOCK_SLICE_TOLERANCE < bars as f64 {
+                    Some(format!(
+                        "son trop court : {available:.2} mesure(s) après le « 1 » au tempo du projet"
+                    ))
+                } else {
+                    None
+                };
+                let hover = match &why_not {
+                    None => format!(
+                        "{}Boucle de {bars} mesure{} à partir du « 1 », découpée en {slices} \
+                         temps sur les pads {} à {}, et la séquence les rejoue dans l'ordre sur \
+                         chaque temps. Si tu changes le tempo, la boucle suit. Cmd+Z pour annuler.",
+                        if (ratio - 1.0).abs() > 1e-4 {
+                            format!(
+                                "Le son passe de {from_bpm:.1} à {:.1} BPM (sans changer sa \
+                                 hauteur). ",
+                                self.bpm
+                            )
+                        } else {
+                            String::new()
+                        },
+                        if bars > 1 { "s" } else { "" },
+                        pad + 1,
+                        pad + slices
+                    ),
+                    Some(w) => format!("Impossible : {w}."),
+                };
+                let text = format!("✂ {bars} mesure{}", if bars > 1 { "s" } else { "" });
+                if ui
+                    .add_enabled(why_not.is_none(), egui::Button::new(text))
+                    .on_hover_text(&hover)
+                    .on_disabled_hover_text(&hover)
+                    .clicked()
+                {
+                    request = Some(bars);
+                }
+            }
+            let note = match sound_bpm {
+                Some(b) if (b - self.bpm).abs() >= 0.05 => {
+                    format!("· {b:.1} → {:.1} BPM, un pad par temps", self.bpm)
+                }
+                Some(_) => format!("· déjà à {:.1} BPM, un pad par temps", self.bpm),
+                None => format!(
+                    "· tempo du son introuvable : coupé à {:.1} BPM sans étirer",
+                    self.bpm
+                ),
+            };
+            ui.label(egui::RichText::new(note).weak());
+        });
+        if let Some(bars) = request {
+            let sound = sound_bpm.map(|b| {
+                let factor = self.tempo.as_ref().map_or(1.0, |t| t.2);
+                (b, factor)
+            });
+            match self.lock_and_slice(pad, bars, sound) {
+                Ok(msg) | Err(msg) => self.status = msg,
+            }
+        }
+    }
+
+    /// Cale le son du pad sur le tempo du projet (si `sound` donne son tempo et son ×2 / ÷2),
+    /// règle une boucle de `bars` mesures à partir du « 1 » de la grille, la découpe sur chaque
+    /// temps (pads `pad`, `pad + 1`…) et écrit dans la séquence courante une note par temps :
+    /// tranche 1 sur le temps 1, tranche 2 sur le temps 2… répété sur toute la séquence.
+    fn lock_and_slice(
+        &mut self,
+        pad: usize,
+        bars: usize,
+        sound: Option<(f32, f32)>,
+    ) -> Result<String, String> {
+        let slices = 4 * bars;
+        if pad + slices > NUM_PADS {
+            return Err(format!(
+                "Il faut {slices} pads à partir du pad {} : choisis un pad plus haut",
+                pad + 1
+            ));
+        }
+        if self.pads[pad].full.is_none() {
+            return Err("Pas de son sur ce pad".into());
+        }
+        // Le « 1 » est cherché sur le son d'origine : l'étirement adoucit un peu les attaques et
+        // ferait partir le premier coup quelques millisecondes trop tôt. Posé comme repère, il
+        // suit l'étirement.
+        let Some((anchor, _, _)) = self.beat_grid_of(pad) else {
+            return Err("Pas de son sur ce pad".into());
+        };
+        self.pads[pad].beat_anchor = Some(anchor);
+        let mut stretched = None;
+        if let Some((from, factor)) = sound {
+            if (from - self.bpm).abs() >= 0.005 {
+                let ratio = stretch::ratio_for(from, self.bpm);
+                if !stretch::ratio_ok(ratio) {
+                    return Err("Écart de tempo trop grand (plus que ×2) : essaie ×2 ou ÷2".into());
+                }
+                self.stretch_to_project(pad, from, factor);
+                stretched = Some(from);
+            }
+        }
+        let anchor = self.pads[pad].beat_anchor.unwrap_or(anchor);
+        let len = self.pads[pad].full.as_ref().map_or(0, |f| f.data.len());
+        let beat = 60.0 * self.sample_rate as f64 / self.bpm as f64;
+        let want = (beat * slices as f64).round() as usize;
+        // L'étirement arrondit la durée : quelques millisecondes manquantes ne s'entendent pas.
+        let tolerance = (LOCK_SLICE_TOLERANCE * 4.0 * beat) as usize;
+        let end = anchor + want;
+        if end > len + tolerance {
+            return Err(format!(
+                "Son trop court : {:.2} mesure(s) après le « 1 » au tempo du projet",
+                len.saturating_sub(anchor) as f64 / (4.0 * beat)
+            ));
+        }
+        {
+            let p = &mut self.pads[pad];
+            p.start = anchor;
+            p.end = end.min(len);
+        }
+        let cuts: Vec<usize> = (0..slices)
+            .map(|i| (i as f64 * beat).round() as usize)
+            .collect();
+        self.chop(cuts);
+        // La séquence : au moins `bars` mesures, puis une note par temps, en boucle.
+        let velocity = self.default_velocity;
+        let seq = self.seq_mut();
+        if seq.bars < bars {
+            seq.set_bars(bars);
+        }
+        let total = seq.length_ticks();
+        for target in pad..pad + slices {
+            seq.remove_in(target, 0, total);
+        }
+        let loop_ticks = bars as u32 * TICKS_PER_BAR;
+        let mut offset = 0;
+        while offset < total {
+            for i in 0..slices {
+                seq.add(Note {
+                    tick: offset + i as u32 * PPQN,
+                    pad: pad + i,
+                    velocity,
+                });
+            }
+            offset += loop_ticks;
+        }
+        let seq_bars = seq.bars;
+        self.push_arrangement();
+        self.selected = pad;
+        // La vue suit le son étiré (sinon elle se remettrait sur le son entier).
+        let (a, b) = (self.pads[pad].start, self.pads[pad + slices - 1].end);
+        self.wave_view.for_sound(pad, len);
+        self.wave_view.show(a, b);
+        let calage = match stretched {
+            Some(from) => format!("calée de {from:.1} à {:.1} BPM, ", self.bpm),
+            None => format!("au tempo du projet ({:.1} BPM), ", self.bpm),
+        };
+        Ok(format!(
+            "Boucle de {bars} mesure{} {calage}découpée en {slices} temps sur les pads {} à {} \
+             et jouée par la séquence ({seq_bars} mesure{}). Cmd+Z pour annuler.",
+            if bars > 1 { "s" } else { "" },
+            pad + 1,
+            pad + slices,
+            if seq_bars > 1 { "s" } else { "" }
+        ))
     }
 
     /// Étire le son du pad (et des tranches qui partagent sa source) pour que sa zone passe de
@@ -4452,6 +4647,74 @@ mod tests {
         // Fin au-delà du son : bornée.
         assert_eq!(zone_in_source(0, 50_000, 40_000, 44_100), (0, 44_100));
         assert_eq!(zone_in_source(0, 10, 0, 10), (0, 0));
+    }
+
+    /// « Caler et découper » : le son passe au tempo du projet, la boucle part du premier coup,
+    /// chaque temps a son pad et la séquence rejoue les tranches dans l'ordre sur chaque temps.
+    #[test]
+    fn lock_and_slice_stretches_chops_and_writes_the_sequence() {
+        let _audio = audio_lock();
+        let mut app = App::new(None, egui::Context::default()).unwrap();
+        for i in 0..NUM_PADS {
+            app.clear_pad(i);
+        }
+        let sr = app.sample_rate;
+        // Un coup par temps à 100 BPM pendant 3 mesures, après 0,3 s de silence.
+        let beat = 60.0 * sr as f64 / 100.0;
+        let lead = (0.3 * sr as f64) as usize;
+        let mut clicks = vec![0.0f32; lead + (beat * 12.5) as usize];
+        for k in 0..12 {
+            let at = lead + (k as f64 * beat) as usize;
+            for i in 0..300 {
+                clicks[at + i] = (1.0 - i as f32 / 300.0) * if k % 4 == 0 { 0.9 } else { 0.5 };
+            }
+        }
+        app.set_source(2, "boucle".into(), clicks, sr);
+        app.selected = 2;
+        app.bpm = 120.0;
+        app.sequences[app.current] = Sequence::empty(1);
+        // Trop de pads demandés depuis le pad 3 pour 4 mesures (16 temps).
+        assert!(app.lock_and_slice(2, 4, Some((100.0, 1.0))).is_err());
+        let msg = app.lock_and_slice(2, 2, Some((100.0, 1.0))).unwrap();
+        assert!(msg.contains("100.0 à 120.0"), "{msg}");
+        // Son étiré ×100/120, tempo du projet inchangé.
+        assert_eq!(app.bpm, 120.0);
+        let new_beat = 60.0 * sr as f64 / 120.0;
+        let first = stretch::map_position(lead, 100.0 / 120.0);
+        // 8 tranches d'un temps chacune, sur les pads 3 à 10, à partir du premier coup.
+        for i in 0..8 {
+            let p = &app.pads[2 + i];
+            assert!(same_arc(&p.source, &app.pads[2].source));
+            let want = first as f64 + i as f64 * new_beat;
+            assert!(
+                (p.start as f64 - want).abs() < 0.01 * sr as f64,
+                "pad {} : {} au lieu de {want}",
+                3 + i,
+                p.start
+            );
+            assert!((((p.end - p.start) as f64) - new_beat).abs() <= 1.0);
+        }
+        // Séquence allongée à 2 mesures, une note par temps, tranche i sur le temps i.
+        let seq = app.seq();
+        assert_eq!(seq.bars, 2);
+        assert_eq!(seq.notes.len(), 8);
+        for (i, n) in seq.notes.iter().enumerate() {
+            assert_eq!((n.tick, n.pad), (i as u32 * PPQN, 2 + i));
+        }
+        // Séquence de 4 mesures : la boucle d'une mesure est rejouée 4 fois, les autres pistes
+        // ne bougent pas.
+        app.set_source(0, "boucle".into(), vec![0.0; sr as usize * 4], sr);
+        app.sequences[app.current] = Sequence::empty(4);
+        app.seq_mut().set(15, 0, 100);
+        app.lock_and_slice(0, 1, None).unwrap();
+        let seq = app.seq();
+        assert_eq!(seq.bars, 4);
+        assert_eq!(seq.notes.iter().filter(|n| n.pad < 4).count(), 16);
+        assert_eq!(seq.get(15, 0), 100);
+        assert!(seq
+            .notes
+            .iter()
+            .any(|n| n.pad == 3 && n.tick == 3 * TICKS_PER_BAR + 3 * PPQN));
     }
 
     /// « ✂ Aux mesures » / « ✂ Aux temps » : les tranches suivent la grille, et le « 1 »
