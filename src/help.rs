@@ -255,9 +255,10 @@ La touche « TABLE DE MIXAGE », dans la barre du haut à droite de la molette d
 - Ce sont les mêmes réglages que dans l'inspecteur et que le petit bouton de volume de la grille : tout est gardé dans le projet, s'entend à l'export et s'annule avec Cmd+Z.
 
 # L'inspecteur (à droite, pour le pad sélectionné)
-Il regroupe tous les réglages du pad choisi, en sections qu'un clic sur le titre ouvre ou ferme. Fermée, une section montre ses réglages en résumé (« Son · +0.0 dB · +0.0 dt »). En haut : le numéro et le nom du pad, la durée du son et celle de la zone jouée.
+Il regroupe tous les réglages du pad choisi, en sections qu'un clic sur le titre ouvre ou ferme. Fermée, une section montre ses réglages en résumé (« Son · gain +6.0 dB · +0.0 dB · +0.0 dt »). En haut : le numéro et le nom du pad, la durée du son et celle de la zone jouée.
 
 # Section Son
+- Gain : remonte un sample enregistré trop faiblement (vieux vinyle, enregistrement au téléphone, source de mauvaise qualité), de 0 à +24 dB. Il agit sur le son lui-même, avant l'égaliseur et le filtre, et la forme d'onde grandit en même temps. « Auto » normalise : le gain monte jusqu'à ce que le passage le plus fort de la zone DÉBUT–FIN arrive juste sous le maximum (−1 dB). « 0 » revient au niveau d'origine. Le souffle de la source monte aussi : un coup d'égaliseur ou de filtre passe-haut peut l'atténuer. Le gain est gardé dans le projet et s'annule avec Cmd+Z.
 - Volume (aussi réglable avec le petit bouton rond au début de la ligne, dans la grille), Pan (gauche / droite).
 - Accord : de −24 à +24 demi-tons. Sur la SP-1200, le son change de hauteur à la manière de la machine (avec son grain). Pour un réglage fin façon platine (±8 %), utilise la réglette de vitesse à droite de la forme d'onde (onglet Sample).
 - « ⟲ Boucle » : la zone DÉBUT–FIN se répète jusqu'au coup suivant ou à l'arrêt.

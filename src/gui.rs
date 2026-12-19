@@ -2921,6 +2921,9 @@ impl App {
         let per = len.div_ceil(PEAK_COLUMNS).max(1) as f64;
         let mid = rect.center().y;
         let amp = rect.height() * 0.46;
+        // Le gain d'entrée du pad grossit la forme d'onde (écrêtée au cadre).
+        let boost = self.pads[pad].params.input_gain();
+        let y_of = |v: f32| mid - (v * boost).clamp(-1.0, 1.0) * amp;
         let cols = rect.width().max(1.0) as usize;
         let per_col = view.span / cols as f64;
         let in_zone = if self.skin.is_paper() {
@@ -2955,7 +2958,7 @@ impl App {
                 };
                 let x = rect.left() + c as f32 + 0.5;
                 painter.line_segment(
-                    [egui::pos2(x, mid - hi * amp), egui::pos2(x, mid - lo * amp)],
+                    [egui::pos2(x, y_of(hi)), egui::pos2(x, y_of(lo))],
                     Stroke::new(1.0, colour(a)),
                 );
             }
@@ -2964,7 +2967,7 @@ impl App {
             let a = view.start.floor() as usize;
             let b = ((view.start + view.span).ceil() as usize + 1).min(len);
             let pts: Vec<(usize, egui::Pos2)> = (a..b)
-                .map(|i| (i, egui::pos2(x_of(i as f64), mid - data[i] * amp)))
+                .map(|i| (i, egui::pos2(x_of(i as f64), y_of(data[i]))))
                 .collect();
             for pair in pts.windows(2) {
                 painter.line_segment([pair[0].1, pair[1].1], Stroke::new(1.5, colour(pair[0].0)));

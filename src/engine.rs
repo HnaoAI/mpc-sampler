@@ -28,6 +28,9 @@ const CHOKE_MS: u32 = 5;
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct PadParams {
+    /// Gain d'entrée en dB (0 à +24), appliqué au son avant l'égaliseur et le filtre : remonte
+    /// un sample enregistré trop faiblement (source de mauvaise qualité).
+    pub gain_db: f32,
     /// 0 à 2 (1 = niveau d'origine).
     pub volume: f32,
     /// -1 (gauche) à 1 (droite).
@@ -58,6 +61,7 @@ pub struct PadParams {
 impl Default for PadParams {
     fn default() -> Self {
         Self {
+            gain_db: 0.0,
             volume: 1.0,
             pan: 0.0,
             filter: FilterType::Off,
@@ -204,6 +208,35 @@ impl Voice {
             _ => self.release = Some((frames, frames)),
         }
     }
+}
+
+/// Gain d'entrée le plus fort proposé, en dB.
+pub const GAIN_MAX_DB: f32 = 24.0;
+
+/// Crête visée par « Auto » (normalisation), en dBFS : un peu de marge sous 0 dB.
+pub const NORMALIZE_TARGET_DB: f32 = -1.0;
+
+impl PadParams {
+    /// Gain d'entrée en facteur linéaire (1 = inchangé).
+    pub fn input_gain(&self) -> f32 {
+        if self.gain_db.abs() < 1e-3 {
+            1.0
+        } else {
+            10f32.powf(self.gain_db.clamp(0.0, GAIN_MAX_DB) / 20.0)
+        }
+    }
+}
+
+/// Gain d'entrée (dB, 0 à [`GAIN_MAX_DB`]) qui amène la crête de `data` à
+/// [`NORMALIZE_TARGET_DB`]. Un son déjà assez fort ou silencieux donne 0.
+pub fn normalize_gain_db(data: &[f32]) -> f32 {
+    let peak = data.iter().fold(0.0f32, |m, &x| m.max(x.abs()));
+    if peak < 1e-6 {
+        return 0.0;
+    }
+    let db = NORMALIZE_TARGET_DB - 20.0 * peak.log10();
+    // Arrondi au dixième de dB vers le bas : on ne dépasse jamais la cible.
+    ((db * 10.0).floor() / 10.0).clamp(0.0, GAIN_MAX_DB)
 }
 
 fn ms_to_frames(ms: f32, sample_rate: u32) -> u32 {
@@ -735,6 +768,7 @@ impl Engine {
             let (mut l, mut r, mut rev_in, mut del_in) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
             for (pad, &x) in bus.iter().enumerate() {
                 let p = &self.pad_params[pad];
+                let x = if x == 0.0 { x } else { x * p.input_gain() };
                 let y = self.filters[pad].process(self.eqs[pad].process(x)) * p.volume;
                 peaks[pad] = peaks[pad].max(y.abs());
                 l += y * (1.0 - p.pan).min(1.0);
@@ -1198,6 +1232,33 @@ mod tests {
         e.set_fx(fx);
         let soft = render_flat(&mut e, 100)[50];
         assert!((soft / loud - 0.5).abs() < 0.05, "{}", soft / loud);
+    }
+
+    #[test]
+    fn input_gain_boosts_a_quiet_sound() {
+        let mut e = Engine::new(1000);
+        e.set_sample(1, Arc::new(Sample::new("faible", vec![0.05; 1000])));
+        e.trigger(1, 127);
+        let base = render_flat(&mut e, 100)[50];
+        e.pad_params[1].gain_db = 12.0;
+        let boosted = render_flat(&mut e, 100)[50];
+        // +12 dB ≈ ×3,98
+        assert!((boosted / base - 3.981).abs() < 0.05, "{}", boosted / base);
+    }
+
+    #[test]
+    fn normalize_reaches_minus_one_db_and_never_cuts() {
+        let quiet = vec![0.0, 0.1, -0.2, 0.05];
+        let g = normalize_gain_db(&quiet);
+        let peak = 0.2 * 10f32.powf(g / 20.0);
+        assert!(peak <= 10f32.powf(NORMALIZE_TARGET_DB / 20.0) + 1e-6);
+        assert!(
+            (20.0 * peak.log10() - NORMALIZE_TARGET_DB).abs() < 0.11,
+            "{g}"
+        );
+        assert_eq!(normalize_gain_db(&[0.0; 10]), 0.0);
+        assert_eq!(normalize_gain_db(&[0.99, -0.5]), 0.0);
+        assert_eq!(normalize_gain_db(&[1e-4]), GAIN_MAX_DB);
     }
 
     #[test]
