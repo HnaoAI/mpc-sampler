@@ -5,7 +5,7 @@
 use eframe::egui::{self, Color32, CornerRadius};
 
 use super::{fade_row, App};
-use crate::engine::Command;
+use crate::engine::{normalize_gain_db, Command, GAIN_MAX_DB, NORMALIZE_TARGET_DB};
 use crate::formats::ExportFormat;
 use crate::fx::{DelayDivision, FilterType};
 use crate::machine::Machine;
@@ -414,7 +414,12 @@ impl App {
                 let p = self.pads[pad].params;
                 let looping = self.pads[pad].looping;
                 let summary = format!(
-                    "{} · {:+.1} dt{}",
+                    "{}{} · {:+.1} dt{}",
+                    if p.gain_db >= 0.05 {
+                        format!("gain {:+.1} dB · ", p.gain_db)
+                    } else {
+                        String::new()
+                    },
                     db_label(p.volume),
                     p.tune,
                     if looping { " · boucle" } else { "" }
@@ -481,6 +486,60 @@ impl App {
             .num_columns(2)
             .spacing([10.0, 6.0])
             .show(ui, |ui| {
+                ui.label("Gain");
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::Slider::new(&mut p.gain_db, 0.0..=GAIN_MAX_DB)
+                            .step_by(0.1)
+                            .custom_formatter(|v, _| {
+                                if v < 0.05 {
+                                    "0 dB".into()
+                                } else {
+                                    format!("{v:+.1} dB")
+                                }
+                            }),
+                    )
+                    .on_hover_text(
+                        "Remonte un sample enregistré trop faiblement (source de mauvaise qualité). \
+                         Agit sur le son lui-même, avant l'égaliseur et le filtre : la forme d'onde \
+                         grandit avec lui.",
+                    );
+                    let zone = self.pads[pad].full.as_ref().map(|s| {
+                        let end = self.pads[pad].end.min(s.data.len());
+                        let start = self.pads[pad].start.min(end);
+                        normalize_gain_db(&s.data[start..end])
+                    });
+                    if ui
+                        .add_enabled(zone.is_some(), egui::Button::new("Auto").small())
+                        .on_hover_text(format!(
+                            "Normaliser : monte le gain pour que le passage le plus fort de la zone \
+                             DÉBUT–FIN arrive juste sous le maximum ({NORMALIZE_TARGET_DB:.0} dB)"
+                        ))
+                        .clicked()
+                    {
+                        if let Some(g) = zone {
+                            p.gain_db = g;
+                            self.status = if g < 0.05 {
+                                format!("Pad {} : le son est déjà assez fort, gain à 0 dB", pad + 1)
+                            } else if g >= GAIN_MAX_DB {
+                                format!(
+                                    "Pad {} : gain au maximum (+{GAIN_MAX_DB:.0} dB), le son reste faible",
+                                    pad + 1
+                                )
+                            } else {
+                                format!("Pad {} normalisé : gain {g:+.1} dB", pad + 1)
+                            };
+                        }
+                    }
+                    if ui
+                        .small_button("0")
+                        .on_hover_text("Niveau d'origine")
+                        .clicked()
+                    {
+                        p.gain_db = 0.0;
+                    }
+                });
+                ui.end_row();
                 ui.label("Volume");
                 ui.add(
                     egui::Slider::new(&mut p.volume, 0.0..=2.0)
