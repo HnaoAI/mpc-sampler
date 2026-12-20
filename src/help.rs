@@ -409,7 +409,7 @@ Choisis une sortie MIDI : la séquence y est envoyée pendant la lecture, avec l
 - L'onglet « ✂ Stems » s'ouvre tout seul et la séparation démarre. La suite est la même (écouter, poser sur les pads).
 
 # Écouter et poser sur les pads
-- Chaque stem a sa forme d'onde : « ▶ Écouter » (ou un clic sur la forme d'onde) le fait entendre, « ■ Arrêter » le coupe.
+- Chaque stem a sa ligne de boutons : « ▶ Écouter » le fait entendre, « ■ Arrêter » le coupe.
 - Choisis le pad de chaque stem dans sa liste « Pad ». Par défaut, ce sont les 4 premiers pads libres.
 - « ⬇ Poser les 4 stems sur les pads… » les charge : une pastille de couleur apparaît devant leur nom dans la grille. Ensuite, découpe-les comme n'importe quel son (chapitre 8).
 - « ⬇ Exporter… » enregistre un stem en WAV, AIFF, FLAC ou MP3.

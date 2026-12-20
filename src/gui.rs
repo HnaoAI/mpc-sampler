@@ -4872,7 +4872,7 @@ mod tests {
 
     /// Les tests qui ouvrent la sortie audio (App::new) passent un par un : sur les runners
     /// macOS, CoreAudio refuse d'ouvrir plusieurs sorties en même temps (OSStatus « !obj »).
-    fn audio_lock() -> std::sync::MutexGuard<'static, ()> {
+    pub(super) fn audio_lock() -> std::sync::MutexGuard<'static, ()> {
         static AUDIO: std::sync::Mutex<()> = std::sync::Mutex::new(());
         AUDIO.lock().unwrap_or_else(|e| e.into_inner())
     }
