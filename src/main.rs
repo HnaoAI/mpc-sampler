@@ -90,7 +90,7 @@ struct ColourArgs {
     /// Désactive la couleur MPC (son d'origine).
     #[arg(long)]
     clean: bool,
-    /// Machine émulée : mpc60, sp1200 ou mpc3000. Remplace les réglages ci-dessous.
+    /// Machine émulée : mpc60, sp1200, mpc3000 ou neutre (son d'origine). Remplace les réglages ci-dessous.
     #[arg(long, value_parser = parse_machine)]
     machine: Option<Machine>,
     /// Saturation d'entrée, 0 à 1.
@@ -112,17 +112,20 @@ struct ColourArgs {
 
 impl ColourArgs {
     fn params(&self) -> Option<ColourParams> {
-        (!self.clean).then(|| match self.machine {
+        if self.clean {
+            return None;
+        }
+        match self.machine {
             Some(m) => m.colour(),
-            None => ColourParams {
+            None => Some(ColourParams {
                 sample_rate: self.rate,
                 bits: self.bits.clamp(4, 16),
                 mu: self.mu,
                 drive: self.drive.clamp(0.0, 1.0),
                 cutoff_hz: self.cutoff,
                 ..ColourParams::default()
-            },
-        })
+            }),
+        }
     }
 }
 
@@ -131,7 +134,8 @@ fn parse_machine(s: &str) -> Result<Machine, String> {
         "mpc60" => Ok(Machine::Mpc60),
         "sp1200" => Ok(Machine::Sp1200),
         "mpc3000" => Ok(Machine::Mpc3000),
-        _ => Err("machines possibles : mpc60, sp1200, mpc3000".into()),
+        "neutre" | "aucune" => Ok(Machine::Neutre),
+        _ => Err("machines possibles : mpc60, sp1200, mpc3000, neutre".into()),
     }
 }
 

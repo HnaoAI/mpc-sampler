@@ -179,23 +179,14 @@ impl App {
                 self.swing = self.machine.clock().snap_swing(self.swing);
                 self.ctrl.send(Command::SetMachine(self.machine));
                 self.ctrl.send(Command::SetSwing(self.swing));
-                if self.colour_on {
-                    self.reprepare_all();
-                }
+                // Choisir une machine applique sa couleur d'office (« Neutre » = son d'origine).
+                self.reprepare_all();
                 self.save_prefs();
                 self.status = format!(
                     "Machine : {} ({})",
                     self.machine.label(),
                     self.machine.summary()
                 );
-            }
-            if ui
-                .checkbox(&mut self.colour_on, "Couleur")
-                .on_hover_text("Son de la machine choisie ; décoché = son d'origine")
-                .changed()
-            {
-                self.reprepare_all();
-                self.save_prefs();
             }
         });
     }

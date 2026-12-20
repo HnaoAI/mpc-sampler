@@ -635,7 +635,7 @@ mod tests {
             .filter(|p| p.extension().is_some_and(|x| x == "wav"))
             .collect();
         files.sort();
-        let colour = crate::machine::Machine::Mpc60.colour();
+        let colour = crate::machine::Machine::Mpc60.colour().unwrap();
         for (pad, f) in files.iter().enumerate() {
             let s = crate::sample::Sample::load_file(f, SR, Some(&colour)).unwrap();
             e.set_sample(pad, Arc::new(s));

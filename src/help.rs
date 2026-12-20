@@ -339,19 +339,18 @@ L'égaliseur (EQ) monte ou baisse certaines fréquences du son : plus de graves,
 - Akai MPC60 : 12 bits non linéaires, 40 kHz, 16 voix, 96 pas par noire. Le son chaud et granuleux de la MPC60.
 - E-mu SP-1200 : 12 bits, 26,04 kHz, avec repliement (aliasing), 8 voix, 24 pas par noire. Plus sale et plus « crunchy ».
 - Akai MPC3000 : 16 bits, 44,1 kHz, 32 voix. Plus propre, avec le groove MPC.
+- Neutre : aucune machine. Tu entends les sons d'origine, sans coloration (32 voix, 96 pas par noire).
 
-# La case « Couleur »
-- Cochée : les sons passent par la conversion de la machine choisie.
-- Décochée : tu entends les sons d'origine, sans coloration.
+Choisir une machine applique sa couleur d'office à tous les pads : il n'y a plus de case à cocher. Pour comparer avec le son d'origine, passe sur « Neutre », puis reviens sur ta machine.
 
-Le choix de machine et la case Couleur sont gardés d'un lancement à l'autre.",
+Le choix de machine est gardé d'un lancement à l'autre et enregistré dans le projet.",
     },
     Chapter {
         title: "12. Projets, sauvegarde et export",
         body: "# Projets
 Tout est dans le menu « ☰ Fichier », en haut à droite.
 @ menu-fichier | Le menu Fichier, en haut à droite.
-- « 🗋 Nouveau projet » (Cmd+N) : repart de zéro en un clic. La lecture s'arrête, toutes les séquences et le song sont effacés (il reste une « Séquence 1 » vide d'une mesure), tous les pads sont vidés (les sons de démo aussi) et le tempo, le swing et les effets reviennent à leurs valeurs de départ (92 BPM, swing 58 %). La machine, la case Couleur et le skin ne changent pas. Pense à enregistrer avant si tu veux garder ton travail. Cmd+Z remet tout comme avant.
+- « 🗋 Nouveau projet » (Cmd+N) : repart de zéro en un clic. La lecture s'arrête, toutes les séquences et le song sont effacés (il reste une « Séquence 1 » vide d'une mesure), tous les pads sont vidés (les sons de démo aussi) et le tempo, le swing et les effets reviennent à leurs valeurs de départ (92 BPM, swing 58 %). La machine et le skin ne changent pas. Pense à enregistrer avant si tu veux garder ton travail. Cmd+Z remet tout comme avant.
 - « 💾 Enregistrer le projet » (Cmd+S) : enregistre séquences, song, sons et réglages dans un fichier .mpcproj. Tous les sons sont copiés dans un dossier « nom-du-projet_sons » à côté du fichier : tu peux déplacer ou supprimer les fichiers d'origine, ou copier le projet sur un autre Mac (le .mpcproj et son dossier _sons ensemble), rien ne manquera.
 - Si un son reste introuvable à l'ouverture, l'app le cherche aussi dans le dossier _sons et à côté du projet.
 - « Enregistrer sous… » (Cmd+Maj+S) : une copie sous un autre nom.
@@ -388,7 +387,7 @@ Choisis une sortie MIDI : la séquence y est envoyée pendant la lecture, avec l
 - Le skin de départ est « Papier anthracite » : fond gris anthracite, traits nets, angles droits, police à chasse fixe et accent orange (coups accentués, tête de lecture, sélection).
 - Le bouton « Thème clair » en haut à droite, à côté de « ❓ Aide », passe à « Papier clair » (fond blanc cassé, traits noirs). Il devient alors « Thème sombre » pour revenir au gris anthracite.
 - Menu « ☰ Fichier › 🎨 Skin » : « Papier anthracite », « Papier clair », « Gris anthracite », « Noir » ou « Clair ».
-- Le skin, la machine et la case Couleur sont gardés d'un lancement à l'autre.
+- Le skin et la machine sont gardés d'un lancement à l'autre.
 
 # Mises à jour
 - La version installée est affichée en haut à droite.
