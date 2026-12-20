@@ -1,8 +1,9 @@
 # Les trois machines : fiche technique
 
 Le sampler peut prendre le son **et** l'horloge de trois machines. Le choix se fait dans la barre
-du haut (menu « Machine »), en ligne de commande (`--machine mpc60|sp1200|mpc3000`) et il est
-enregistré dans le projet (`.mpcproj`).
+du haut (menu « Machine »), en ligne de commande (`--machine mpc60|sp1200|mpc3000|neutre`) et il est
+enregistré dans le projet (`.mpcproj`). La machine « Neutre » ne colore pas le son (son d'origine,
+32 voix, 96 PPQN, lecture interpolée) ; elle remplace l'ancienne case « Couleur » décochée.
 
 | | Akai MPC60 / MPC60 II | E-mu SP-1200 | Akai MPC3000 |
 | --- | --- | --- | --- |

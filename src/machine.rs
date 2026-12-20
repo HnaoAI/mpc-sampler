@@ -25,16 +25,24 @@ pub enum Machine {
     Sp1200,
     /// Akai MPC3000 (1994) : 16 bits linéaires à 44,1 kHz, 32 voix, 96 PPQN.
     Mpc3000,
+    /// Aucune machine : le son d'origine, sans coloration (32 voix, 96 PPQN, interpolation).
+    Neutre,
 }
 
 impl Machine {
-    pub const ALL: [Machine; 3] = [Machine::Mpc60, Machine::Sp1200, Machine::Mpc3000];
+    pub const ALL: [Machine; 4] = [
+        Machine::Mpc60,
+        Machine::Sp1200,
+        Machine::Mpc3000,
+        Machine::Neutre,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Machine::Mpc60 => "Akai MPC60",
             Machine::Sp1200 => "E-mu SP-1200",
             Machine::Mpc3000 => "Akai MPC3000",
+            Machine::Neutre => "Neutre",
         }
     }
 
@@ -44,12 +52,14 @@ impl Machine {
             Machine::Mpc60 => "12 bits non linéaires · 40 kHz · 16 voix · 96 PPQN",
             Machine::Sp1200 => "12 bits linéaires · 26,04 kHz · repliement · 8 voix · 24 PPQN",
             Machine::Mpc3000 => "16 bits linéaires · 44,1 kHz · 32 voix · 96 PPQN",
+            Machine::Neutre => "son d'origine, sans coloration · 32 voix · 96 PPQN",
         }
     }
 
-    /// Couleur sonore de la machine.
-    pub fn colour(self) -> ColourParams {
-        match self {
+    /// Couleur sonore de la machine (`None` pour « Neutre » : son d'origine).
+    pub fn colour(self) -> Option<ColourParams> {
+        Some(match self {
+            Machine::Neutre => return None,
             Machine::Mpc60 => ColourParams::default(),
             Machine::Sp1200 => ColourParams {
                 // 26 040 Hz : « each second requires 26,000 samples » (manuel), 26,04 kHz (Rossum).
@@ -76,7 +86,7 @@ impl Machine {
                 output_cutoff_hz: 20_000.0,
                 output_poles: 2,
             },
-        }
+        })
     }
 
     /// Nombre de voix jouables en même temps.
@@ -84,7 +94,7 @@ impl Machine {
         match self {
             Machine::Mpc60 => 16,
             Machine::Sp1200 => 8,
-            Machine::Mpc3000 => 32,
+            Machine::Mpc3000 | Machine::Neutre => 32,
         }
     }
 
@@ -95,7 +105,7 @@ impl Machine {
 
     pub fn clock(self) -> ClockModel {
         match self {
-            Machine::Mpc60 | Machine::Mpc3000 => ClockModel {
+            Machine::Mpc60 | Machine::Mpc3000 | Machine::Neutre => ClockModel {
                 ppqn: 96,
                 swing_steps: None,
             },
@@ -190,7 +200,16 @@ mod tests {
 
     #[test]
     fn mpc60_keeps_its_original_colour() {
-        assert_eq!(Machine::Mpc60.colour(), ColourParams::default());
+        assert_eq!(Machine::Mpc60.colour(), Some(ColourParams::default()));
         assert_eq!(Machine::default(), Machine::Mpc60);
+    }
+
+    #[test]
+    fn neutre_has_no_colour() {
+        assert_eq!(Machine::Neutre.colour(), None);
+        assert!(Machine::ALL[..3].iter().all(|m| m.colour().is_some()));
+        assert_eq!(Machine::Neutre.voices(), 32);
+        assert!(Machine::Neutre.interpolates());
+        assert_eq!(Machine::Neutre.clock().snap_tick(25), 25);
     }
 }

@@ -49,8 +49,7 @@ La fenêtre s'ouvre avec le kit de batterie acoustique et une boucle d'exemple.
 - **🔁 Note Repeat** : tant qu'un pad est tenu (touche, clic maintenu ou contrôleur MIDI), il se répète
   au rythme choisi (1/8 à 1/32, triolets compris), calé sur le tempo et le swing. Avec ● Rec, les coups s'inscrivent.
 - **Mode Song** : enchaîne les séquences dans l'ordre de l'onglet 🎼 Song (chaque étape = une séquence × N fois).
-- **Machine** : Akai MPC60, E-mu SP-1200 ou Akai MPC3000. Change le son, la polyphonie et l'horloge (résolution, valeurs de swing). Voir [docs/machines.md](docs/machines.md).
-- **Couleur** : active ou coupe le son de la machine choisie pour comparer.
+- **Machine** : Akai MPC60, E-mu SP-1200, Akai MPC3000 ou Neutre. Choisir une machine applique d'office son son, sa polyphonie et son horloge (résolution, valeurs de swing). « Neutre » = son d'origine, sans coloration. Voir [docs/machines.md](docs/machines.md).
 - Bouton numéroté : écouter le pad. Bouton avec le nom : charger un autre WAV sur ce pad.
 - **Pads au clavier** (positions 4 × 4 comme sur la machine) : `W X C V` = pads 1–4, `Q S D F` = 5–8, `A Z E R` = 9–12, `1 2 3 4` = 13–16 (clavier AZERTY).
 - **Contrôleur MIDI** : branché avant le lancement, ses notes 36 à 51 jouent les pads 1 à 16.
