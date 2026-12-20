@@ -209,6 +209,11 @@ const LISTEN_KEYS_HEIGHT: f32 = 106.0;
 /// Largeur réservée à la réglette de vitesse à droite de la forme d'onde (écart compris).
 const PITCH_FADER_WIDTH: f32 = 86.0;
 
+/// 16 LEVELS : vélocité du pad `pad` (0 = pad 1, le plus doux ; 15 = pad 16, 127).
+fn sixteen_level_velocity(pad: usize) -> u8 {
+    (((pad.min(NUM_PADS - 1) + 1) * 127).div_ceil(NUM_PADS)) as u8
+}
+
 fn compute_peaks(data: &[f32]) -> Vec<(f32, f32)> {
     if data.is_empty() {
         return Vec::new();
@@ -290,9 +295,17 @@ pub struct App {
     flash: [Option<Instant>; NUM_PADS],
     selected: usize,
     tab: Tab,
-    /// Panneau du bas (Sample, Enregistrer…) agrandi sur toute la fenêtre.
-    editor_full: bool,
-    /// Écran « Table de mixage » affiché à la place de la grille et du panneau du bas.
+    /// Page « Sample » (forme d'onde, Enregistrer, Song, MIDI…) affichée sur toute la fenêtre
+    /// à la place du séquenceur et des pads.
+    sample_open: bool,
+    /// Touche FULL LEVEL des pads : chaque coup part à la vélocité maximale (127).
+    full_level: bool,
+    /// Touche 16 LEVELS : le son de ce pad joue sur les 16 pads, du plus doux (pad 1) au plus
+    /// fort (pad 16).
+    sixteen_levels: Option<usize>,
+    /// Pads 4×4 réellement frappés (souris, clavier) : ils s'allument, même en 16 LEVELS.
+    pad_lit: [Option<Instant>; NUM_PADS],
+    /// Écran « Table de mixage » affiché à la place du séquenceur et des pads.
     mixer_open: bool,
     /// Crêtes envoyées par le moteur, et leur affichage (vu-mètres de la table de mixage).
     meters: Arc<[AtomicU32; engine::METERS]>,
@@ -396,6 +409,7 @@ mod eq_tab;
 mod inspector;
 mod library;
 mod mixer;
+mod pads;
 #[cfg(feature = "stems")]
 mod stems_tab;
 
@@ -505,7 +519,10 @@ impl App {
             flash: [None; NUM_PADS],
             selected: 0,
             tab: Tab::Sample,
-            editor_full: false,
+            sample_open: false,
+            full_level: false,
+            sixteen_levels: None,
+            pad_lit: [None; NUM_PADS],
             mixer_open: false,
             meters,
             meter_state: Default::default(),
@@ -1255,6 +1272,7 @@ impl App {
                 return;
             }
         };
+        self.sixteen_levels = None;
         let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
         self.colour_on = project.colour_on;
         self.machine = project.machine;
@@ -1398,7 +1416,8 @@ impl App {
         self.fx = FxParams::default();
         self.selected = 0;
         self.visible_rows = 8;
-        self.editor_full = false;
+        self.sample_open = false;
+        self.sixteen_levels = None;
         self.first_hit = None;
         self.grid_hit = None;
         self.tempo = None;
@@ -1480,22 +1499,65 @@ impl App {
         }
     }
 
+    /// Pad réellement joué et vélocité d'un pad pressé, selon FULL LEVEL et 16 LEVELS.
+    fn pad_target(&self, pad: usize) -> (usize, u8) {
+        match self.sixteen_levels {
+            Some(src) => (src, sixteen_level_velocity(pad)),
+            None if self.full_level => (pad, 127),
+            None => (pad, self.default_velocity),
+        }
+    }
+
     /// Pad pressé (clavier, souris) : coup simple, ou début du Note Repeat.
     fn pad_down(&mut self, pad: usize) {
+        self.pad_lit[pad] = Some(Instant::now());
+        let (target, velocity) = self.pad_target(pad);
         if self.note_repeat {
             self.ctrl.send(Command::NoteRepeat {
-                pad,
-                velocity: self.default_velocity,
+                pad: target,
+                velocity,
             });
-            self.flash[pad] = Some(Instant::now());
+            self.flash[target] = Some(Instant::now());
         } else {
-            self.pad_hit(pad, self.default_velocity, false);
+            self.pad_hit(target, velocity, false);
         }
     }
 
     fn pad_up(&mut self, pad: usize) {
         if self.note_repeat {
-            self.ctrl.send(Command::NoteRepeat { pad, velocity: 0 });
+            let (target, _) = self.pad_target(pad);
+            self.ctrl.send(Command::NoteRepeat {
+                pad: target,
+                velocity: 0,
+            });
+        }
+    }
+
+    /// Arrête les Note Repeat en cours (avant de changer ce que jouent les pads).
+    fn stop_repeats(&mut self) {
+        if self.note_repeat {
+            for pad in 0..NUM_PADS {
+                self.ctrl.send(Command::NoteRepeat { pad, velocity: 0 });
+            }
+            self.mouse_repeat = None;
+        }
+    }
+
+    /// FULL LEVEL : tous les coups à 127. Exclusif avec 16 LEVELS.
+    fn set_full_level(&mut self, on: bool) {
+        self.stop_repeats();
+        self.full_level = on;
+        if on {
+            self.sixteen_levels = None;
+        }
+    }
+
+    /// 16 LEVELS sur le pad choisi (ou arrêt). Exclusif avec FULL LEVEL.
+    fn set_sixteen_levels(&mut self, on: bool) {
+        self.stop_repeats();
+        self.sixteen_levels = on.then_some(self.selected);
+        if on {
+            self.full_level = false;
         }
     }
 
@@ -1656,20 +1718,19 @@ impl App {
         });
     }
 
+    /// Page « Sample » : « ◀ Séquenceur », le titre, le pad choisi et, à droite, les onglets.
     fn editor_ui(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            for (t, label) in [
-                (Tab::Sample, "〰 Sample"),
-                (Tab::Record, "🎙 Enregistrer"),
-                (Tab::Song, "🎼 Song"),
-                (Tab::Midi, "🎹 MIDI"),
-            ] {
-                ui.selectable_value(&mut self.tab, t, label);
+            if ui
+                .add_sized([150.0, 30.0], egui::Button::new("◀ Séquenceur"))
+                .on_hover_text("Revenir au séquenceur et aux pads (Échap)")
+                .clicked()
+            {
+                self.sample_open = false;
             }
-            #[cfg(feature = "stems")]
-            ui.selectable_value(&mut self.tab, Tab::Stems, "✂ Stems")
-                .on_hover_text("Séparer un morceau en voix, batterie, basse et autres");
-            ui.separator();
+            ui.add_space(8.0);
+            ui.heading("SAMPLE");
+            ui.add_space(8.0);
             let pad = self.selected;
             let name = if self.pads[pad].name.is_empty() {
                 "(vide)"
@@ -1677,20 +1738,35 @@ impl App {
                 &self.pads[pad].name
             };
             if matches!(self.tab, Tab::Sample | Tab::Record) {
-                ui.strong(format!("Pad {} : {}", pad + 1, name));
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(format!("Pad {} : {}", pad + 1, name)).weak(),
+                    )
+                    .truncate(),
+                );
             }
             #[cfg(feature = "stems")]
             if self.tab == Tab::Stems {
                 ui.weak("Séparer un morceau en voix, batterie, basse et autres");
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (label, tip) = if self.editor_full {
-                    ("🗗 Réduire", "Revenir à la grille (Échap)")
-                } else {
-                    ("⛶ Plein écran", "Agrandir ce panneau sur toute la fenêtre")
-                };
-                if ui.button(label).on_hover_text(tip).clicked() {
-                    self.editor_full = !self.editor_full;
+                #[cfg(feature = "stems")]
+                let tabs: &[(Tab, &str)] = &[
+                    (Tab::Midi, "🎹 MIDI"),
+                    (Tab::Song, "🎼 Song"),
+                    (Tab::Stems, "✂ Stems"),
+                    (Tab::Record, "🎙 Enregistrer"),
+                    (Tab::Sample, "〰 Sample"),
+                ];
+                #[cfg(not(feature = "stems"))]
+                let tabs: &[(Tab, &str)] = &[
+                    (Tab::Midi, "🎹 MIDI"),
+                    (Tab::Song, "🎼 Song"),
+                    (Tab::Record, "🎙 Enregistrer"),
+                    (Tab::Sample, "〰 Sample"),
+                ];
+                for &(t, label) in tabs {
+                    ui.selectable_value(&mut self.tab, t, label);
                 }
             });
         });
@@ -1917,6 +1993,7 @@ impl App {
             self.selected = self.selected.saturating_sub(1);
         }
         self.flash = [None; NUM_PADS];
+        self.sixteen_levels = None;
         for p in pad..NUM_PADS {
             self.ctrl.send(Command::StopPad(p));
             let sample = self.pads[p]
@@ -2113,7 +2190,7 @@ impl App {
             }
         });
         self.waveform_ui(ui);
-        if self.editor_full {
+        if self.sample_open {
             self.listen_keys(ui, pad);
         }
         ui.horizontal_wrapped(|ui| {
@@ -3012,7 +3089,7 @@ impl App {
             });
             self.beat_grid_row(ui, pad);
         }
-        let (max, below) = if self.editor_full {
+        let (max, below) = if self.sample_open {
             // Place pour les touches PLAY / STOP d'écoute sous la forme d'onde.
             (2000.0, 52.0 + LISTEN_KEYS_HEIGHT)
         } else {
@@ -4522,52 +4599,17 @@ impl eframe::App for App {
         self.update_window(&ctx);
         self.help_window(&ctx);
         // Échap quitte le plein écran, sauf si un champ de texte a la main (il s'en sert).
-        if (self.editor_full || self.mixer_open)
+        if (self.sample_open || self.mixer_open)
             && !ctx.egui_wants_keyboard_input()
             && ctx.input(|i| i.key_pressed(egui::Key::Escape))
         {
             if self.mixer_open {
                 self.mixer_open = false;
             } else {
-                self.editor_full = false;
+                self.sample_open = false;
             }
         }
         self.poll_meters(&ctx);
-        if !self.mixer_open {
-            // Piste Studio : une seule barre en haut, l'inspecteur du pad choisi à droite.
-            egui::Panel::top("topbar")
-                .frame(egui::Frame::new().fill(self.skin.palette().deck))
-                .show(ui, |ui| self.top_bar_ui(ui));
-            if self.library.open {
-                egui::Panel::left("library")
-                    .resizable(true)
-                    .default_size(250.0)
-                    .min_size(200.0)
-                    .max_size(460.0)
-                    .show(ui, |ui| self.library_ui(ui));
-            } else {
-                egui::Panel::left("library-closed")
-                    .resizable(false)
-                    .exact_size(30.0)
-                    .show(ui, |ui| {
-                        ui.add_space(8.0);
-                        if ui
-                            .button("▶")
-                            .on_hover_text("Afficher la bibliothèque : sons, kits, projets")
-                            .clicked()
-                        {
-                            self.library.open = true;
-                            self.save_prefs();
-                        }
-                    });
-            }
-            egui::Panel::right("inspector")
-                .resizable(true)
-                .default_size(320.0)
-                .min_size(270.0)
-                .max_size(520.0)
-                .show(ui, |ui| self.inspector_ui(ui));
-        }
         if self.mixer_open {
             egui::CentralPanel::default().show(ui, |ui| {
                 ui.add_space(4.0);
@@ -4576,40 +4618,75 @@ impl eframe::App for App {
                     .auto_shrink([false, false])
                     .show(ui, |ui| self.mixer_ui(ui));
             });
-        } else if self.editor_full {
-            egui::CentralPanel::default().show(ui, |ui| {
-                ui.add_space(4.0);
-                egui::ScrollArea::vertical()
-                    .id_salt("editor-scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| self.editor_ui(ui));
-            });
         } else {
-            // Le panneau du bas (forme d'onde) prend au départ toute la hauteur que la grille
-            // laisse libre : barre de la séquence, lignes, « Ajouter une ligne ».
-            let rows = self.visible_rows.min(NUM_PADS) as f32;
-            let grid_h = 60.0 + 18.0 + rows * 26.0 + 14.0 + 34.0 + 24.0;
-            let half = (ui.available_height() - grid_h).max(300.0);
-            egui::Panel::bottom("editor")
-                .resizable(true)
-                .default_size(half)
-                .min_size(200.0)
-                .show(ui, |ui| {
+            egui::Panel::top("topbar")
+                .frame(egui::Frame::new().fill(self.skin.palette().deck))
+                .show(ui, |ui| self.top_bar_ui(ui));
+            if self.sample_open {
+                // Page Sample : les petits pads pour choisir, l'éditeur, les réglages du pad.
+                egui::Panel::left("sample-pads")
+                    .resizable(false)
+                    .exact_size(232.0)
+                    .show(ui, |ui| {
+                        ui.add_space(52.0);
+                        self.pad_picker_ui(ui);
+                    });
+                egui::Panel::right("inspector")
+                    .resizable(true)
+                    .default_size(320.0)
+                    .min_size(270.0)
+                    .max_size(520.0)
+                    .show(ui, |ui| self.inspector_ui(ui));
+                egui::CentralPanel::default().show(ui, |ui| {
                     ui.add_space(4.0);
                     egui::ScrollArea::vertical()
                         .id_salt("editor-scroll")
                         .auto_shrink([false, false])
                         .show(ui, |ui| self.editor_ui(ui));
                 });
-            egui::CentralPanel::default().show(ui, |ui| {
-                self.sequence_bar(ui);
-                self.long_sound_hint(ui);
-                ui.separator();
-                egui::ScrollArea::vertical()
-                    .id_salt("grid-v")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| self.grid_ui(ui));
-            });
+            } else {
+                // Écran principal : bibliothèque à gauche, séquenceur en haut, pads en bas.
+                if self.library.open {
+                    egui::Panel::left("library")
+                        .resizable(true)
+                        .default_size(250.0)
+                        .min_size(200.0)
+                        .max_size(460.0)
+                        .show(ui, |ui| self.library_ui(ui));
+                } else {
+                    egui::Panel::left("library-closed")
+                        .resizable(false)
+                        .exact_size(30.0)
+                        .show(ui, |ui| {
+                            ui.add_space(8.0);
+                            if ui
+                                .button("▶")
+                                .on_hover_text("Afficher la bibliothèque : sons, kits, projets")
+                                .clicked()
+                            {
+                                self.library.open = true;
+                                self.save_prefs();
+                            }
+                        });
+                }
+                let pads_h = pads::panel_height(ui.available_height());
+                egui::Panel::bottom("pads")
+                    .resizable(false)
+                    .exact_size(pads_h)
+                    .show(ui, |ui| {
+                        ui.add_space(8.0);
+                        self.pads_panel_ui(ui);
+                    });
+                egui::CentralPanel::default().show(ui, |ui| {
+                    self.sequence_bar(ui);
+                    self.long_sound_hint(ui);
+                    ui.separator();
+                    egui::ScrollArea::vertical()
+                        .id_salt("grid-v")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| self.grid_ui(ui));
+                });
+            }
         }
         // Un son de la bibliothèque lâché sur une piste pendant cette image.
         self.apply_library_drop();

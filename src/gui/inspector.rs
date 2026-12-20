@@ -1,4 +1,4 @@
-//! Disposition « Studio » : une seule barre en haut (LCD, transport, vélocité, tempo, swing,
+//! Disposition « Studio » : une seule barre en haut (LCD, transport, tempo, swing,
 //! machine, menu Fichier, Aide) et, à droite, l'inspecteur du pad choisi : ses réglages rangés
 //! en sections repliables (Son, Tempo du son, Enveloppe, Égaliseur, Filtre, Effets).
 
@@ -53,8 +53,9 @@ fn section_title(name: &str, summary: &str) -> egui::RichText {
 }
 
 impl App {
-    /// Barre du haut : LCD, touches de transport, molette de vélocité, tempo / swing / machine,
-    /// et à droite la version, le menu Fichier et l'Aide.
+    /// Barre du haut : LCD, touches de transport, tempo / swing / machine, et à droite la
+    /// version, le menu Fichier et l'Aide. (Vélocité, Table de mixage et Sample sont à gauche
+    /// des pads.)
     pub(super) fn top_bar_ui(&mut self, ui: &mut egui::Ui) {
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(10, 6))
@@ -67,10 +68,6 @@ impl App {
                     });
                     ui.add_space(6.0);
                     self.transport_keys(ui);
-                    ui.add_space(4.0);
-                    self.velocity_knob_ui(ui);
-                    ui.add_space(4.0);
-                    self.mixer_key_ui(ui);
                     ui.add_space(8.0);
                     ui.vertical(|ui| {
                         ui.add_space(6.0);
@@ -204,23 +201,6 @@ impl App {
     }
 
     /// Touche « TABLE DE MIXAGE », à droite de la molette de vélocité.
-    fn mixer_key_ui(&mut self, ui: &mut egui::Ui) {
-        let pal = self.skin.palette();
-        let skin = self.skin;
-        let clicked = egui::Frame::new()
-            .fill(pal.well)
-            .corner_radius(CornerRadius::same(pal.radius))
-            .inner_margin(egui::Margin::symmetric(6, 0))
-            .show(ui, |ui| super::mixer::mixer_key(ui, skin))
-            .inner
-            .on_hover_text("Table de mixage : volume, égaliseur, panoramique, effets, mute et solo de chaque piste, avec vu-mètres")
-            .clicked();
-        if clicked {
-            self.mixer_open = true;
-            self.editor_full = false;
-        }
-    }
-
     pub(super) fn open_project_dialog(&mut self) {
         if let Some(p) = rfd::FileDialog::new()
             .add_filter("Projet MPC Sampler", &["mpcproj"])
