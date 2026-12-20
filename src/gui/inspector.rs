@@ -560,15 +560,6 @@ impl App {
                 });
                 ui.end_row();
             });
-        let mut looping = self.pads[pad].looping;
-        if ui
-            .checkbox(&mut looping, "⟲ Boucle")
-            .on_hover_text("Rejoue la zone en boucle jusqu'au coup suivant sur ce pad ou à l'arrêt")
-            .changed()
-        {
-            self.pads[pad].looping = looping;
-            self.apply_region(pad);
-        }
         if p != self.pads[pad].params {
             self.pads[pad].params = p;
             self.apply_params(pad);

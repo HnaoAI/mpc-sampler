@@ -181,7 +181,7 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 
 # Début et fin
 - Clique ou glisse sur la forme d'onde : le marqueur le plus proche se déplace (vert = DÉBUT, rouge = FIN). Seule la partie entre les deux est jouée.
-- « ⟲ Boucle » (section Son de l'inspecteur, à droite) : la zone se répète jusqu'au coup suivant sur ce pad ou jusqu'à l'arrêt.
+- « Boucle » (onglet Sample, entre « ▶ Écouter » et « ■ Stop ») : la zone se répète jusqu'au coup suivant sur ce pad ou jusqu'à l'arrêt. Le bouton s'allume en vert, avec sa LED, quand la boucle est active ; un clic l'éteint.
 - « ↺ Son entier » remet les marqueurs aux extrémités.
 - « ⧉ Copier la zone » copie le son sur le premier pad vide en ne gardant que la partie entre DÉBUT et FIN : tout ce qui est avant DÉBUT et après FIN est effacé dans la copie. Le pad d'origine reste intact ; la copie garde ses réglages (accord, filtre, égaliseur, volume) et devient le pad sélectionné. Cmd+Z pour annuler.
 - « Rogner » garde seulement la partie entre DÉBUT et FIN, sur le même pad : tout ce qui est avant DÉBUT et après FIN est effacé, et les marqueurs passent aux deux bouts du son rogné. Les autres tranches du même son ne changent pas. Le projet garde une copie du son rogné. Cmd+Z pour annuler.
@@ -208,7 +208,7 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 - La couleur de la machine (12 bits, MPC60, SP-1200…) est appliquée après l'étirement, comme si la machine avait échantillonné le son déjà calé.
 
 # Boucle auto (1 ou 2 mesures)
-- Sous le tempo du son (inspecteur), « ⟲ 1 mesure » et « ⟲ 2 mesures » règlent DÉBUT et FIN sur une boucle exacte, cochent « Boucle » et zooment sur la zone. Une mesure à 4 temps dure 240 ÷ BPM secondes (2,61 s à 92 BPM).
+- Sous le tempo du son (inspecteur), « ⟲ 1 mesure » et « ⟲ 2 mesures » règlent DÉBUT et FIN sur une boucle exacte, allument « Boucle » et zooment sur la zone. Une mesure à 4 temps dure 240 ÷ BPM secondes (2,61 s à 92 BPM).
 - « calée sur » : « début de la zone » fait partir la boucle du marqueur DÉBUT ; « premier coup » la fait partir du premier coup qui suit (le silence du début est sauté).
 - Le calcul prend le tempo du son (avec ×2 / ÷2 si tu les as utilisés), ou celui du projet si le son n'a pas de tempo net. Le tempo utilisé est rappelé à côté.
 - Pour une autre boucle plus loin dans le son, place d'abord DÉBUT à l'endroit voulu.
@@ -254,7 +254,7 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 - La touche SAMPLE, à gauche des pads, ouvre la page Sample sur toute la fenêtre (à la place du séquenceur et des pads) : la forme d'onde prend toute la hauteur, pratique pour placer DÉBUT et FIN au plus près. L'inspecteur est à droite.
 - À gauche, les petits pads 4 × 4 servent à choisir le pad à éditer (un clic le choisit sans le jouer). Tu peux aussi y glisser un son de la bibliothèque.
 - En haut à droite, les onglets Sample, Enregistrer, Stems, Song et MIDI.
-- Sous la forme d'onde, deux grosses touches servent à écouter le sample : PLAY joue la zone entre DÉBUT et FIN (en boucle si « Boucle » est cochée), sa lumière verte reste allumée pendant que le son joue et le temps écoulé s'affiche à côté (« 0.19 s / 0.60 s ») ; STOP coupe le son en douceur, sans clic. Ces touches ne lancent ni n'arrêtent la séquence : c'est le PLAY / STOP du transport, dans la barre du haut, qui fait ça.
+- Sous la forme d'onde, deux grosses touches servent à écouter le sample : PLAY joue la zone entre DÉBUT et FIN (en boucle si le bouton « Boucle » est allumé), sa lumière verte reste allumée pendant que le son joue et le temps écoulé s'affiche à côté (« 0.19 s / 0.60 s ») ; STOP coupe le son en douceur, sans clic. Ces touches ne lancent ni n'arrêtent la séquence : c'est le PLAY / STOP du transport, dans la barre du haut, qui fait ça.
 - « ◀ Séquenceur » ou la touche Échap ramène le séquenceur et les pads. Les pads au clavier et Espace (lecture) marchent toujours dans la page Sample.
 
 # Découper en tranches (chop)
@@ -284,7 +284,6 @@ Il regroupe tous les réglages du pad choisi, en sections qu'un clic sur le titr
 - Gain : remonte un sample enregistré trop faiblement (vieux vinyle, enregistrement au téléphone, source de mauvaise qualité), de 0 à +24 dB. Il agit sur le son lui-même, avant l'égaliseur et le filtre, et la forme d'onde grandit en même temps. « Auto » normalise : le gain monte jusqu'à ce que le passage le plus fort de la zone DÉBUT–FIN arrive juste sous le maximum (−1 dB). « 0 » revient au niveau d'origine. Le souffle de la source monte aussi : un coup d'égaliseur ou de filtre passe-haut peut l'atténuer. Le gain est gardé dans le projet et s'annule avec Cmd+Z.
 - Volume (aussi réglable avec le petit bouton rond au début de la ligne, dans la grille), Pan (gauche / droite).
 - Accord : de −24 à +24 demi-tons. Sur la SP-1200, le son change de hauteur à la manière de la machine (avec son grain). Pour un réglage fin façon platine (±8 %), utilise la réglette de vitesse à droite de la forme d'onde (onglet Sample).
-- « ⟲ Boucle » : la zone DÉBUT–FIN se répète jusqu'au coup suivant ou à l'arrêt.
 
 # Section Tempo du son
 Le tempo du sample, « Appliquer au projet », « Caler le son sur le projet », la boucle auto et « Caler et découper » (chapitre 8).

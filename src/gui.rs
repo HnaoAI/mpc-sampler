@@ -2111,6 +2111,16 @@ impl App {
             if ui.button("▶ Écouter").clicked() {
                 self.pad_hit(pad, self.default_velocity.max(100), false);
             }
+            if loop_button(ui, self.pads[pad].looping)
+                .on_hover_text(
+                    "Rejoue la zone DÉBUT–FIN en boucle jusqu'au coup suivant sur ce pad ou à \
+                     l'arrêt. Allumé = boucle active.",
+                )
+                .clicked()
+            {
+                self.pads[pad].looping = !self.pads[pad].looping;
+                self.apply_region(pad);
+            }
             if ui
                 .button("■ Stop")
                 .on_hover_text("Couper le son de ce pad")
@@ -2270,7 +2280,7 @@ impl App {
                                 self.ctrl.send(Command::StopPad(pad));
                             }
                             if skin::transport_key(ui, self.skin, TransportKey::Play, sounding)
-                                .on_hover_text("Écouter le sample, de DÉBUT à FIN (en boucle si « Boucle » est coché)")
+                                .on_hover_text("Écouter le sample, de DÉBUT à FIN (en boucle si « Boucle » est allumé)")
                                 .clicked()
                             {
                                 self.pad_hit(pad, self.default_velocity.max(100), false);
@@ -2710,7 +2720,7 @@ impl App {
     }
 
     /// Ligne « Boucle auto » : règle DÉBUT–FIN sur 1 ou 2 mesures à 4 temps (240 / BPM secondes
-    /// par mesure) au tempo du son, ou à celui du projet si le son n'en a pas, et coche Boucle.
+    /// par mesure) au tempo du son, ou à celui du projet si le son n'en a pas, et allume Boucle.
     fn auto_loop_ui(&mut self, ui: &mut egui::Ui, full: &Arc<Sample>, sound_bpm: Option<f32>) {
         let pad = self.selected;
         let (bpm, source) = match sound_bpm {
@@ -2755,7 +2765,7 @@ impl App {
                 let hover = match &result {
                     Ok(_) => format!(
                         "Zone de {secs:.3} s ({} temps à {bpm:.1} BPM, {source}) à partir du \
-                         {}, puis Boucle cochée. Cmd+Z pour annuler.",
+                         {}, puis Boucle allumée. Cmd+Z pour annuler.",
                         4 * bars,
                         self.loop_anchor.label()
                     ),
@@ -5390,4 +5400,44 @@ fn fade_row(ui: &mut egui::Ui, label: &str, ms: &mut f32, hover: &str) {
             *ms = 0.0;
         }
     });
+}
+
+/// Bouton « Boucle » à LED, entre « Écouter » et « Stop » : la LED et le bouton s'allument
+/// (vert, comme la lumière de PLAY) quand la boucle est active.
+fn loop_button(ui: &mut egui::Ui, on: bool) -> egui::Response {
+    let green = Color32::from_rgb(90, 230, 110);
+    let mut text = egui::RichText::new("   Boucle");
+    let mut button = egui::Button::new(if on {
+        text = text.strong().color(Color32::from_rgb(20, 40, 24));
+        text
+    } else {
+        text
+    });
+    if on {
+        button = button
+            .fill(green)
+            .stroke(egui::Stroke::new(1.0, Color32::from_rgb(170, 255, 185)));
+    }
+    let resp = ui.add(button);
+    let painter = ui.painter();
+    let c = egui::pos2(resp.rect.left() + 12.0, resp.rect.center().y);
+    if on {
+        // Halo autour du bouton et LED blanche-verte au centre.
+        painter.rect_stroke(
+            resp.rect.expand(2.0),
+            CornerRadius::same(4),
+            egui::Stroke::new(3.0, green.gamma_multiply(0.35)),
+            egui::StrokeKind::Outside,
+        );
+        painter.circle_filled(c, 5.0, Color32::from_rgb(230, 255, 235));
+        painter.circle_stroke(
+            c,
+            5.0,
+            egui::Stroke::new(1.0, Color32::from_rgb(30, 110, 50)),
+        );
+    } else {
+        painter.circle_filled(c, 5.0, Color32::from_rgb(30, 60, 35));
+        painter.circle_stroke(c, 5.0, egui::Stroke::new(1.0, Color32::from_gray(90)));
+    }
+    resp
 }
