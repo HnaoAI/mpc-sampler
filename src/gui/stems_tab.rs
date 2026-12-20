@@ -577,16 +577,6 @@ impl App {
                 ui.spinner();
                 ui.label("Couleur de la machine en cours de calcul…");
             }
-            if ui
-                .checkbox(&mut self.colour_on, "Couleur de la machine")
-                .on_hover_text(
-                    "Même réglage que « Couleur » en haut : son de la machine sur tous les pads",
-                )
-                .changed()
-            {
-                self.reprepare_all();
-                self.save_prefs();
-            }
             if let Some(r) = &self.stems.result {
                 let link = ui
                     .add(

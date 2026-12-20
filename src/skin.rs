@@ -301,12 +301,13 @@ impl Skin {
     }
 }
 
-/// Réglages gardés d'une session à l'autre (skin, case « Couleur », machine).
+/// Réglages gardés d'une session à l'autre (skin, machine…).
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Settings {
     #[serde(default)]
     pub skin: Skin,
-    /// Case « Couleur » : son de la machine (cochée par défaut).
+    /// Ancienne case « Couleur » : décochée = machine « Neutre » (voir [`Settings::machine`]).
+    /// Toujours écrite pour que les anciennes versions relisent les réglages.
     #[serde(default = "yes")]
     pub colour_on: bool,
     #[serde(default)]
@@ -323,8 +324,19 @@ pub struct Settings {
     pub library_open: bool,
 }
 
-fn yes() -> bool {
+pub(crate) fn yes() -> bool {
     true
+}
+
+impl Settings {
+    /// Machine à utiliser : « Neutre » si l'ancienne case « Couleur » était décochée.
+    pub fn machine(&self) -> Machine {
+        if self.colour_on {
+            self.machine
+        } else {
+            Machine::Neutre
+        }
+    }
 }
 
 impl Default for Settings {
@@ -893,5 +905,16 @@ mod skin_tests {
         assert_eq!(s.skin, Skin::Noir);
         let s: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(s.skin, Skin::Papier);
+    }
+
+    #[test]
+    fn unticked_colour_becomes_neutre() {
+        let s: Settings =
+            serde_json::from_str(r#"{"colour_on":false,"machine":"Sp1200"}"#).unwrap();
+        assert_eq!(s.machine(), Machine::Neutre);
+        let s: Settings = serde_json::from_str(r#"{"machine":"Sp1200"}"#).unwrap();
+        assert_eq!(s.machine(), Machine::Sp1200);
+        let s: Settings = serde_json::from_str(r#"{"machine":"Neutre"}"#).unwrap();
+        assert_eq!(s.machine(), Machine::Neutre);
     }
 }

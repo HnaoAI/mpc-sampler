@@ -92,7 +92,6 @@ struct Snapshot {
     bpm: f32,
     swing: f32,
     machine: Machine,
-    colour_on: bool,
     skin: Skin,
     fx: FxParams,
     quantize: Quantize,
@@ -243,6 +242,9 @@ struct ProjectFile {
     version: u32,
     bpm: f32,
     swing: f32,
+    /// Ancienne case « Couleur » : décochée = son d'origine, relue comme la machine « Neutre ».
+    /// Toujours écrite (vraie sauf en Neutre) pour que les anciennes versions relisent le projet.
+    #[serde(default = "skin::yes")]
     colour_on: bool,
     /// Machine émulée (son, polyphonie, horloge). Absent des anciens projets : MPC60.
     #[serde(default)]
@@ -285,7 +287,6 @@ pub struct App {
     playing: bool,
     paused: bool,
     skin: Skin,
-    colour_on: bool,
     machine: Machine,
     visible_rows: usize,
     status: String,
@@ -505,12 +506,11 @@ impl App {
             sample_rate,
             pads: (0..NUM_PADS).map(|_| Pad::default()).collect(),
             bpm: 92.0,
-            swing: prefs.machine.clock().snap_swing(58.0),
+            swing: prefs.machine().clock().snap_swing(58.0),
             playing: false,
             paused: false,
             skin,
-            colour_on: prefs.colour_on,
-            machine: prefs.machine,
+            machine: prefs.machine(),
             visible_rows: 8,
             status: String::new(),
             recording: false,
@@ -620,7 +620,7 @@ impl App {
     }
 
     fn colour_params(&self) -> Option<ColourParams> {
-        self.colour_on.then(|| self.machine.colour())
+        self.machine.colour()
     }
 
     /// Place un nouveau son sur un pad (zone = son entier, réglages de mixage conservés).
@@ -1255,7 +1255,7 @@ impl App {
             version: 1,
             bpm: self.bpm,
             swing: self.swing,
-            colour_on: self.colour_on,
+            colour_on: self.machine != Machine::Neutre,
             machine: self.machine,
             sequences: self.sequences.clone(),
             current: self.current,
@@ -1281,8 +1281,11 @@ impl App {
         };
         self.sixteen_levels = None;
         let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
-        self.colour_on = project.colour_on;
-        self.machine = project.machine;
+        self.machine = if project.colour_on {
+            project.machine
+        } else {
+            Machine::Neutre
+        };
         self.ctrl.send(Command::SetMachine(self.machine));
         let mut missing = Vec::new();
         let mut loaded: Vec<(PathBuf, usize)> = Vec::new();
@@ -3976,7 +3979,6 @@ impl App {
             bpm: self.bpm,
             swing: self.swing,
             machine: self.machine,
-            colour_on: self.colour_on,
             skin: self.skin,
             fx: self.fx,
             quantize: self.quantize,
@@ -3993,7 +3995,6 @@ impl App {
             || self.bpm != s.bpm
             || self.swing != s.swing
             || self.machine != s.machine
-            || self.colour_on != s.colour_on
             || self.skin != s.skin
             || self.fx != s.fx
             || self.quantize != s.quantize
@@ -4108,7 +4109,6 @@ impl App {
         self.bpm = s.bpm;
         self.swing = s.swing;
         self.machine = s.machine;
-        self.colour_on = s.colour_on;
         self.skin = s.skin;
         self.fx = s.fx;
         self.quantize = s.quantize;
@@ -4147,11 +4147,11 @@ impl App {
         }
     }
 
-    /// Garde skin, case « Couleur » et machine pour le prochain lancement.
+    /// Garde skin et machine pour le prochain lancement.
     fn save_prefs(&self) {
         let mut s = skin::Settings {
             skin: self.skin,
-            colour_on: self.colour_on,
+            colour_on: self.machine != Machine::Neutre,
             machine: self.machine,
             beat_grid: self.beat_grid,
             ..Default::default()
