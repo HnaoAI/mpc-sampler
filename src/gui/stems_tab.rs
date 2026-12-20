@@ -9,16 +9,20 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Color32, Sense, Stroke};
+use eframe::egui::{self, Color32, Sense};
 
-use super::{compute_peaks, prepare_parallel, App};
+use super::{prepare_parallel, App};
 use crate::engine::Command;
 use crate::formats;
 use crate::sample::{self, Sample};
 use crate::sequencer::NUM_PADS;
 use crate::stems::{self, Progress, Separation, StemKind};
 
-/// Couleur de chaque stem (pastille, forme d'onde).
+/// Libellés du bouton d'écoute d'un stem.
+const LISTEN_LABEL: &str = "▶ Écouter";
+const STOP_LABEL: &str = "■ Arrêter";
+
+/// Couleur de chaque stem (pastille).
 pub(super) fn stem_colour(kind: StemKind) -> Color32 {
     match kind {
         StemKind::Voix => Color32::from_rgb(214, 120, 200),
@@ -28,13 +32,12 @@ pub(super) fn stem_colour(kind: StemKind) -> Color32 {
     }
 }
 
-/// Un stem prêt : son d'origine (pour les pads), version d'écoute et forme d'onde.
+/// Un stem prêt : son d'origine (pour les pads) et version d'écoute.
 struct StemAudio {
     kind: StemKind,
     path: PathBuf,
     mono: Arc<(Vec<f32>, u32)>,
     preview: Arc<Sample>,
-    peaks: Vec<(f32, f32)>,
 }
 
 struct Ready {
@@ -153,7 +156,7 @@ fn duration_label(d: Duration) -> String {
     }
 }
 
-/// Lance la séparation dans un thread. Prépare aussi l'écoute et les formes d'onde, pour
+/// Lance la séparation dans un thread. Prépare aussi l'écoute, pour
 /// ne pas bloquer l'interface à l'arrivée.
 fn spawn(song: PathBuf, engine_rate: u32, ctx: egui::Context) -> Receiver<Msg> {
     let (tx, rx) = mpsc::channel();
@@ -169,13 +172,11 @@ fn spawn(song: PathBuf, engine_rate: u32, ctx: egui::Context) -> Receiver<Msg> {
             for (kind, path) in &sep.stems {
                 let (mono, sr) = sample::read_audio_mono(path)?;
                 let preview = Arc::new(Sample::prepare(kind.label(), &mono, sr, engine_rate, None));
-                let peaks = compute_peaks(&preview.data);
                 out.push(StemAudio {
                     kind: *kind,
                     path: path.clone(),
                     mono: Arc::new((mono, sr)),
                     preview,
-                    peaks,
                 });
             }
             Ok(Ready { sep, stems: out })
@@ -476,52 +477,8 @@ impl App {
                     egui::FontId::proportional(13.0),
                     ui.visuals().text_color(),
                 );
-                // Forme d'onde.
-                let wave_w = (ui.available_width() - 270.0).max(120.0);
-                let (rect, resp) = ui.allocate_exact_size(egui::vec2(wave_w, 20.0), Sense::click());
-                let p = ui.painter_at(rect);
-                p.rect_filled(rect, 0.0, Color32::from_gray(22));
-                let cols = rect.width() as usize;
-                if !st.peaks.is_empty() && cols > 0 {
-                    let mid = rect.center().y;
-                    let amp = rect.height() * 0.48;
-                    for c in 0..cols {
-                        let a = c * st.peaks.len() / cols;
-                        let b = ((c + 1) * st.peaks.len() / cols)
-                            .max(a + 1)
-                            .min(st.peaks.len());
-                        let (lo, hi) = st.peaks[a..b]
-                            .iter()
-                            .fold((0.0f32, 0.0f32), |(l, h), &(pl, ph)| (l.min(pl), h.max(ph)));
-                        let x = rect.left() + c as f32 + 0.5;
-                        p.line_segment(
-                            [egui::pos2(x, mid - hi * amp), egui::pos2(x, mid - lo * amp)],
-                            Stroke::new(1.0, colour),
-                        );
-                    }
-                }
-                // Tête de lecture pendant l'écoute.
-                if let Some((j, t)) = self.stems.previewing {
-                    if j == i {
-                        let len = st.preview.data.len().max(1) as f32;
-                        let f =
-                            (t.elapsed().as_secs_f32() * self.sample_rate as f32 / len).min(1.0);
-                        let x = rect.left() + f * rect.width();
-                        p.line_segment(
-                            [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-                            Stroke::new(1.5, Color32::WHITE),
-                        );
-                    }
-                }
-                if resp.on_hover_text("Clic : écouter").clicked() {
-                    preview = Some(Some(i));
-                }
                 let playing = self.stems.previewing.is_some_and(|(j, _)| j == i);
-                let label = if playing {
-                    "■ Arrêter"
-                } else {
-                    "▶ Écouter"
-                };
+                let label = if playing { STOP_LABEL } else { LISTEN_LABEL };
                 if ui
                     .add_sized([84.0, 20.0], egui::Button::new(label))
                     .clicked()
@@ -765,5 +722,108 @@ mod tests {
     fn duree_lisible() {
         assert_eq!(duration_label(Duration::from_secs(222)), "3 min 42 s");
         assert_eq!(duration_label(Duration::from_secs_f64(44.4)), "44 s");
+    }
+
+    /// Toutes les formes peintes, groupes dépliés.
+    fn flat_shapes(out: &egui::FullOutput) -> Vec<egui::Shape> {
+        fn walk(s: &egui::Shape, acc: &mut Vec<egui::Shape>) {
+            match s {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, acc)),
+                s => acc.push(s.clone()),
+            }
+        }
+        let mut acc = Vec::new();
+        out.shapes.iter().for_each(|c| walk(&c.shape, &mut acc));
+        acc
+    }
+
+    /// Résultat des 4 pistes : seulement l'étiquette et les boutons, plus de forme d'onde.
+    /// Demande une sortie audio (App::new) : `cargo test --features stems -- --ignored`.
+    #[test]
+    #[ignore]
+    fn resultat_des_stems_sans_forme_d_onde() {
+        let _audio = super::super::tests::audio_lock();
+        let ctx = egui::Context::default();
+        let mut app = App::new(None, ctx.clone()).unwrap();
+        // Un son bien fort : une forme d'onde, s'il y en avait une, serait visible.
+        let sr = 44_100;
+        let mono: Vec<f32> = (0..sr).map(|i| (i as f32 * 0.05).sin() * 0.9).collect();
+        let stems = StemKind::ALL
+            .iter()
+            .map(|&kind| StemAudio {
+                kind,
+                path: PathBuf::from(format!("{}.wav", kind.label())),
+                mono: Arc::new((mono.clone(), sr)),
+                preview: Arc::new(Sample::prepare(
+                    kind.label(),
+                    &mono,
+                    sr,
+                    app.sample_rate,
+                    None,
+                )),
+            })
+            .collect();
+        app.stems.result = Some(Ready {
+            sep: Separation {
+                dossier: PathBuf::from("stems"),
+                stems: Vec::new(),
+                duree_morceau: Duration::from_secs(1),
+                elapsed: Duration::from_secs(1),
+            },
+            stems,
+        });
+        app.stems.targets = [4, 5, 6, 7];
+        let input = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 400.0),
+            )),
+            ..Default::default()
+        };
+        let mut frame = || {
+            let mut out = ctx.run_ui(input(), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| app.stems_rows(ui));
+            });
+            out.textures_delta.clear();
+            out
+        };
+        // Deuxième image : egui a fini de mesurer les widgets.
+        frame();
+        let out = frame();
+        let shapes = flat_shapes(&out);
+        let colours: Vec<Color32> = StemKind::ALL.iter().map(|&k| stem_colour(k)).collect();
+        // Aucun trait ni chemin dans la couleur d'un stem : la forme d'onde a disparu.
+        let wave_strokes = shapes
+            .iter()
+            .filter(|s| match s {
+                egui::Shape::LineSegment { stroke, .. } => colours.contains(&stroke.color),
+                egui::Shape::Path(p) => {
+                    matches!(p.stroke.color, egui::epaint::ColorMode::Solid(c) if colours.contains(&c))
+                }
+                _ => false,
+            })
+            .count();
+        assert_eq!(wave_strokes, 0, "une forme d'onde est encore dessinée");
+        // Il reste une pastille de couleur par stem.
+        let dots = shapes
+            .iter()
+            .filter(|s| matches!(s, egui::Shape::Circle(c) if colours.contains(&c.fill)))
+            .count();
+        assert_eq!(dots, 4);
+        // Et les boutons de chaque ligne.
+        let texts: Vec<String> = shapes
+            .iter()
+            .filter_map(|s| match s {
+                egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect();
+        let count = |label: &str| texts.iter().filter(|t| t.as_str() == label).count();
+        assert_eq!(count(LISTEN_LABEL), 4);
+        assert_eq!(count("⬇ Exporter…"), 4);
+        for pad in 5..=8 {
+            assert_eq!(count(&format!("Pad {pad}")), 1);
+        }
+        assert!(texts.iter().any(|t| t.starts_with("⬇ Poser les 4 stems")));
     }
 }
