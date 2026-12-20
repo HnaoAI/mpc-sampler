@@ -201,7 +201,9 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 - Ce n'est pas « Quantifier » : quantifier recale les coups du séquenceur sur la grille ; ici, c'est l'enregistrement lui-même qui est étiré ou resserré (en anglais : « time-stretch »).
 - Tout le son est étiré, pas seulement la zone : DÉBUT et FIN suivent, et les tranches d'un même son découpé (« Découper la zone en ») sont étirées ensemble.
 - Fais d'abord confiance au tempo affiché : s'il est au double ou à la moitié du vrai, corrige avec ×2 ou ÷2 avant de caler, sinon le son serait étiré deux fois trop.
-- Qualité : jusqu'à 10 % d'écart, la différence est quasi inaudible ; jusqu'à 25 %, très bonne ; au-delà, les attaques (caisse claire, charleston) deviennent un peu moins sèches et les sons tenus peuvent sonner légèrement « métalliques ». L'info-bulle du bouton donne la qualité attendue.
+- Méthode, dans la liste à droite du bouton (gardée pour les prochaines fois) :
+- « Son d'origine » (par défaut) : chaque attaque (caisse claire, charleston, grosse caisse…) est recopiée telle quelle à sa nouvelle place, et seul l'espace entre deux coups est allongé ou raccourci avec des morceaux du son d'origine. Pas de son métallique : le grain du sample est gardé. Idéal pour la batterie et la plupart des samples. Sur un son tenu poussé loin (au-delà de ±25 %), on peut entendre un léger « bégaiement ».
+- « Fluide (nappes) » : l'ancienne méthode (vocodeur de phase). Plus lisse sur une nappe, des cordes ou une voix tenue, mais les attaques s'adoucissent et le son devient métallique au-delà d'environ ±15 %. Si un son sonne métallique après l'étirement : Cmd + Z, choisis « Son d'origine » et recommence.
 - Limite : de la moitié au double du tempo du son (par exemple de 46 à 184 BPM pour un son à 92). Au-delà, le bouton est grisé.
 - Cmd + Z rend le son d'origine. Le son étiré est gardé dans le projet : à l'enregistrement, une copie WAV est écrite dans le dossier « <projet>_sons ».
 - Sur un long morceau, le calcul peut prendre une ou deux secondes.

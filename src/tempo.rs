@@ -316,6 +316,31 @@ fn count_hits(env: &[f32]) -> usize {
     hits
 }
 
+/// Positions (en échantillons) des attaques du son : chaque coup de caisse claire, de
+/// charleston, de grosse caisse… Sert à l'étirement, qui recopie ces attaques telles quelles.
+/// On est volontairement large : une attaque de trop ne coûte presque rien, une attaque oubliée
+/// serait adoucie. Au moins 50 ms entre deux attaques.
+pub fn hit_positions(data: &[f32], sample_rate: u32) -> Vec<usize> {
+    let env = onset_envelope(data, sample_rate);
+    let peak = env.iter().cloned().fold(0.0f32, f32::max);
+    if peak < 0.7 {
+        return Vec::new();
+    }
+    let hop = hop_size(sample_rate);
+    let threshold = (peak * 0.07).max(0.3);
+    let gap = (0.05 * ENV_RATE) as usize;
+    let mut last: Option<usize> = None;
+    let mut hits = Vec::new();
+    for (i, &v) in env.iter().enumerate() {
+        let rising = i == 0 || env[i - 1] < threshold;
+        if v >= threshold && rising && last.is_none_or(|l| i - l >= gap) {
+            hits.push(i * hop);
+            last = Some(i);
+        }
+    }
+    hits
+}
+
 /// Autocorrélation (moyenne par terme, centrée), pour les écarts 0 à `max_lag`.
 fn autocorrelation(env: &[f32], max_lag: usize) -> Vec<f32> {
     let n = env.len();
@@ -539,6 +564,24 @@ mod tests {
 
     fn close(a: f32, b: f32, tol: f32) -> bool {
         (a - b).abs() <= tol
+    }
+
+    #[test]
+    fn hit_positions_finds_every_hit() {
+        // 120 BPM, une double croche = 0,125 s : un coup toutes les deux (0,25 s), 8 par mesure.
+        let data = render(FOUR_ON_FLOOR, 120.0, 50.0, 1, 0.3);
+        let hits = hit_positions(&data, SR);
+        let step = SR as f32 * 0.25;
+        for k in 0..8 {
+            let want = k as f32 * step;
+            assert!(
+                hits.iter()
+                    .any(|&h| (h as f32 - want).abs() < 0.015 * SR as f32),
+                "coup {k} ({want}) introuvable dans {hits:?}"
+            );
+        }
+        assert!(hits.len() <= 10, "trop d'attaques : {hits:?}");
+        assert!(hit_positions(&vec![0.0; SR as usize], SR).is_empty());
     }
 
     #[test]

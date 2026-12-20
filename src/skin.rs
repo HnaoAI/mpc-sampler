@@ -322,6 +322,9 @@ pub struct Settings {
     pub recent_projects: Vec<PathBuf>,
     #[serde(default = "yes")]
     pub library_open: bool,
+    /// Méthode d'étirement (« Caler le son sur le projet », « Caler et découper »).
+    #[serde(default)]
+    pub stretch_method: crate::stretch::Methode,
 }
 
 pub(crate) fn yes() -> bool {
@@ -349,6 +352,7 @@ impl Default for Settings {
             library_dir: None,
             recent_projects: Vec::new(),
             library_open: true,
+            stretch_method: crate::stretch::Methode::default(),
         }
     }
 }
