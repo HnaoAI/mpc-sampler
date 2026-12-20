@@ -322,6 +322,8 @@ pub struct App {
     first_hit: Option<(TempoKey, Option<usize>)>,
     /// Repères de temps et de mesure sur la forme d'onde.
     beat_grid: bool,
+    /// Méthode d'étirement choisie dans « Tempo du son ».
+    stretch_method: stretch::Methode,
     /// Bibliothèque de sons, kits et projets (panneau de gauche).
     library: library::Library,
     /// Premier coup de la zone, mémorisé pour la grille des temps (comme `first_hit`).
@@ -533,6 +535,7 @@ impl App {
             loop_anchor: LoopAnchor::default(),
             first_hit: None,
             beat_grid: prefs.beat_grid,
+            stretch_method: prefs.stretch_method,
             library: library::Library::new(
                 prefs.library_open,
                 prefs.library_dir.clone(),
@@ -2347,6 +2350,7 @@ impl App {
             return;
         };
         let mut stretch_request = None;
+        let mut method = self.stretch_method;
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new("Tempo du son").strong());
             let Some(est) = *est else {
@@ -2439,7 +2443,7 @@ impl App {
                          hauteur (durée ×{ratio:.3}, qualité attendue : {}). Le tempo du projet \
                          ne bouge pas. Cmd+Z pour annuler.",
                         self.bpm,
-                        stretch::quality(ratio)
+                        stretch::quality(ratio, self.stretch_method)
                     )
                 } else {
                     "Impossible : il faudrait plus que doubler ou diviser par deux la durée \
@@ -2460,13 +2464,18 @@ impl App {
                 {
                     stretch_request = Some((bpm, *factor));
                 }
+                stretch_method_combo(ui, &mut method);
             }
         });
+        let sound_bpm = est.map(|e| e.bpm * *factor);
+        if method != self.stretch_method {
+            self.stretch_method = method;
+            self.save_prefs();
+        }
         if let Some((from, factor)) = stretch_request {
             self.stretch_to_project(pad, from, factor);
             return;
         }
-        let sound_bpm = est.map(|e| e.bpm * *factor);
         self.auto_loop_ui(ui, full, sound_bpm);
         self.lock_and_slice_ui(ui, full, sound_bpm);
     }
@@ -2673,7 +2682,7 @@ impl App {
             return;
         }
         let t0 = Instant::now();
-        let data = stretch::stretch(&src.0, src.1, ratio);
+        let data = stretch::stretch_with(&src.0, src.1, ratio, self.stretch_method);
         let new_src = Arc::new((data, src.1));
         let full = Arc::new(Sample::prepare(
             &self.pads[pad].name,
@@ -4154,6 +4163,7 @@ impl App {
             colour_on: self.machine != Machine::Neutre,
             machine: self.machine,
             beat_grid: self.beat_grid,
+            stretch_method: self.stretch_method,
             ..Default::default()
         };
         self.library_settings(&mut s);
@@ -5450,4 +5460,19 @@ fn loop_button(ui: &mut egui::Ui, on: bool) -> egui::Response {
         painter.circle_stroke(c, 5.0, egui::Stroke::new(1.0, Color32::from_gray(90)));
     }
     resp
+}
+
+/// Choix de la méthode d'étirement (« Tempo du son »).
+fn stretch_method_combo(ui: &mut egui::Ui, method: &mut stretch::Methode) {
+    ui.label("méthode");
+    egui::ComboBox::from_id_salt("stretch_method")
+        .selected_text(method.label())
+        .show_ui(ui, |ui| {
+            for m in stretch::Methode::ALL {
+                ui.selectable_value(method, m, m.label())
+                    .on_hover_text(m.help());
+            }
+        })
+        .response
+        .on_hover_text(format!("Méthode d'étirement : {}", method.help()));
 }
