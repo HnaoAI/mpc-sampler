@@ -1,7 +1,8 @@
 //! Section Aide : chapitres affichés dans la fenêtre « ❓ Aide ».
 //!
 //! Mise en forme minimale du texte : une ligne « # » = intertitre, « - » = puce,
-//! « > » = astuce, ligne vide = nouveau paragraphe.
+//! « > » = astuce, « @ nom | légende » = capture d'écran (dossier assets/aide),
+//! ligne vide = nouveau paragraphe.
 
 use eframe::egui;
 
@@ -25,7 +26,7 @@ Un kit de batterie acoustique est déjà chargé : chaque ligne du séquenceur e
 
 # Et ensuite
 - Mets tes propres sons : glisse un son de la bibliothèque (à gauche) sur une ligne de la grille, ou charge tout un kit depuis son onglet « Kits » (chapitre 2).
-- Règle le son choisi dans la page Sample (touche SAMPLE, à gauche des pads) : forme d'onde, et à droite l'inspecteur avec volume, accord, enveloppe, égaliseur, filtre, effets (chapitres 8 et 9).
+- Règle le son choisi dans la page Sample (touche SAMPLE, à gauche des pads) : forme d'onde, et à droite l'inspecteur avec volume, accord, enveloppe, égaliseur, filtre, effets (chapitres 8 et 9). L'égaliseur, le filtre et les effets sont repliés : clique sur leur titre pour les ouvrir.
 - Enregistre ton travail avec « ☰ Fichier › Enregistrer le projet » (Cmd+S). De toute façon, l'app fait une sauvegarde automatique toutes les 30 secondes.
 - Une erreur ? Cmd+Z annule la dernière opération.
 - Pour partir d'une page blanche (sans les sons et la boucle de démo) : « ☰ Fichier › Nouveau projet » (Cmd+N, chapitre 12).
@@ -34,6 +35,7 @@ Un kit de batterie acoustique est déjà chargé : chaque ligne du séquenceur e
 - Tape un mot dans « 🔍 Rechercher dans l'aide », en haut à gauche de cette fenêtre (Cmd+F quand l'aide est ouverte) : seuls les chapitres qui en parlent restent dans le sommaire, et les passages trouvés s'affichent, surlignés.
 - Les majuscules et les accents ne comptent pas : « velocite » trouve « vélocité ». Avec plusieurs mots, un chapitre doit les contenir tous.
 - Clique sur un passage pour ouvrir son chapitre (les mots restent surlignés), « ← Résultats » pour revenir à la liste, ✕ pour effacer la recherche.
+- Les captures d'écran montrent où se trouve chaque fonction (cadres et étiquettes orange). Clique sur une capture pour l'agrandir.
 
 # Faire une boucle à partir d'un son
 - Charge un morceau ou un break sur un pad, ouvre la page Sample (touche SAMPLE) et regarde la section « Tempo du son » de l'inspecteur, à droite.
@@ -43,6 +45,7 @@ Un kit de batterie acoustique est déjà chargé : chaque ligne du séquenceur e
     Chapter {
         title: "2. L'écran et le transport",
         body: "# L'écran en un coup d'œil
+@ ecran-principal | L'écran principal : barre du haut, bibliothèque, séquenceur, pads.
 - En haut, une seule barre : l'écran LCD, les touches REC / STOP / PLAY / PAUSE, le tempo, le swing et la machine. Tout à droite : la version, « ☰ Fichier » (Nouveau, Ouvrir, Enregistrer, Charger un kit, Exporter l'audio, Grille texte, Skin), « Thème clair / sombre » et « ❓ Aide ».
 - Au milieu : la barre de la séquence et la grille du séquenceur.
 - En bas : les 16 pads en 4 × 4, comme sur la MPC (chapitre 4). À leur gauche, en colonne : la molette de vélocité, la touche TABLE DE MIXAGE et la touche SAMPLE. À leur droite : FULL LEVEL, 16 LEVELS et NOTE REPEAT.
@@ -54,6 +57,7 @@ Un kit de batterie acoustique est déjà chargé : chaque ligne du séquenceur e
 - Les bords des panneaux se glissent pour les élargir.
 
 # La bibliothèque (à gauche)
+@ bibliotheque | La bibliothèque, à gauche de l'écran principal.
 - Onglet « Sons » : les sons de ton dossier (au départ, ton dossier Musique). « Choisir le dossier… » en change ; il est gardé d'un lancement à l'autre. Clique sur un dossier pour l'ouvrir, ⬆ pour remonter, ⟳ pour relire.
 - ▶ devant un son le fait écouter (■ l'arrête), sans toucher aux pads ni à la séquence.
 - Glisse le nom d'un son sur une ligne de la grille (sur son nom ou sur ses cases) : il est chargé sur ce pad, qui devient le pad choisi. Double-clic sur un son : il va sur le pad choisi.
@@ -79,6 +83,7 @@ Il affiche la séquence en cours, la mesure et le temps qui jouent, le tempo, le
     Chapter {
         title: "3. La grille du séquenceur",
         body: "Chaque ligne est un pad (un son), chaque colonne une case de la grille de quantification.
+@ grille | La grille du séquenceur et les boutons au début de chaque ligne.
 
 # Poser et effacer
 - Clic sur une case vide : pose un coup, à la vélocité de la molette « VÉLOCITÉ » (barre du haut).
@@ -121,6 +126,7 @@ Il affiche la séquence en cours, la mesure et le temps qui jouent, le tempo, le
 - Avec un contrôleur MIDI : voir le chapitre MIDI.
 
 # Les 16 pads sous le séquenceur
+@ pads | Les pads, avec à gauche la vélocité, TABLE DE MIXAGE et SAMPLE, à droite les modes.
 - Ils sont disposés comme sur la machine : pad 1 en bas à gauche, pad 16 en haut à droite, dans le même ordre que les touches du clavier. Chaque pad affiche son numéro, sa touche et le nom de son son.
 - Glisse un son de la bibliothèque sur un pad pour l'y charger.
 - FULL LEVEL : tous les coups partent à la vélocité maximale (127), quelle que soit la molette de vélocité. Rappuie pour l'arrêter.
@@ -158,6 +164,7 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 - « 🗑 Effacer » vide la séquence (Cmd+Z la récupère).
 
 # Le mode Song (onglet « 🎼 Song »)
+@ onglet-song | L'onglet Song, dans la page Sample (touche SAMPLE).
 - Ajoute des étapes : chaque étape joue une séquence un certain nombre de fois.
 - Coche « Mode Song » (dans la barre de la séquence ou dans l'onglet) pour que la lecture enchaîne les étapes dans l'ordre.
 - La durée totale du morceau s'affiche en mesures et en minutes ; l'étape qui joue est mise en évidence.",
@@ -173,6 +180,7 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
     Chapter {
         title: "8. Éditer un sample",
         body: "Page Sample (touche SAMPLE, à gauche des pads), onglet « 〰 Sample », pour le pad sélectionné.
+@ page-sample | La page Sample : où se trouve chaque fonction. L'égaliseur est dans l'inspecteur, à droite.
 
 # Charger, écouter, retirer
 - « 📂 Charger un son » : WAV, AIFF, MP3, FLAC, OGG, M4A/AAC, CAF. Tu peux aussi glisser un son depuis la bibliothèque, à gauche (chapitre 2).
@@ -267,6 +275,7 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
         title: "9. Table de mixage et inspecteur (son, égaliseur, filtre, effets)",
         body: "# La table de mixage (toutes les pistes d'un coup)
 La touche « TABLE DE MIXAGE », à gauche des pads sous la molette de vélocité, ouvre un écran de console de studio (inspiré des grandes tables SSL) : une tranche verticale par piste du séquenceur, et la tranche MASTER à droite.
+@ table-de-mixage | La table de mixage : une tranche par piste et le MASTER.
 - De haut en bas, chaque tranche a : le numéro de piste, l'égaliseur (bouton EQ pour l'activer, puis 4 boutons de couleur : rouge = aigus, vert = hauts-médiums, bleu = bas-médiums, brun = graves, de −15 à +15 dB), les envois RÉVERB et DELAY, le panoramique PAN (G / D), les boutons M (mute) et S (solo), le long fader de volume avec son vu-mètre, et le nom du son.
 - Glisse un bouton ou un fader vers le haut pour monter (Maj = réglage fin), ou utilise la molette. Double-clic : retour à la valeur normale (0 dB, centre, égaliseur à plat).
 - Le vu-mètre de chaque piste s'allume en vert, jaune au-dessus de −6 dB et rouge au-dessus de 0 dB ; le trait qui reste en haut un instant est la crête.
@@ -278,7 +287,7 @@ La touche « TABLE DE MIXAGE », à gauche des pads sous la molette de vélocit�
 - Ce sont les mêmes réglages que dans l'inspecteur et que le petit bouton de volume de la grille : tout est gardé dans le projet, s'entend à l'export et s'annule avec Cmd+Z.
 
 # L'inspecteur (page Sample, à droite, pour le pad sélectionné)
-Il regroupe tous les réglages du pad choisi, en sections qu'un clic sur le titre ouvre ou ferme. Fermée, une section montre ses réglages en résumé (« Son · gain +6.0 dB · +0.0 dB · +0.0 dt »). En haut : le numéro et le nom du pad, la durée du son et celle de la zone jouée.
+Il regroupe tous les réglages du pad choisi, en sections qu'un clic sur le titre ouvre ou ferme. De haut en bas : Son, Tempo du son, Enveloppe (ouvertes au départ), puis Égaliseur, Filtre et Effets (repliées au départ : clique sur leur titre pour les ouvrir). Fermée, une section montre ses réglages en résumé (« Son · gain +6.0 dB · +0.0 dB · +0.0 dt »). En haut : le numéro et le nom du pad, la durée du son et celle de la zone jouée.
 
 # Section Son
 - Gain : remonte un sample enregistré trop faiblement (vieux vinyle, enregistrement au téléphone, source de mauvaise qualité), de 0 à +24 dB. Il agit sur le son lui-même, avant l'égaliseur et le filtre, et la forme d'onde grandit en même temps. « Auto » normalise : le gain monte jusqu'à ce que le passage le plus fort de la zone DÉBUT–FIN arrive juste sous le maximum (−1 dB). « 0 » revient au niveau d'origine. Le souffle de la source monte aussi : un coup d'égaliseur ou de filtre passe-haut peut l'atténuer. Le gain est gardé dans le projet et s'annule avec Cmd+Z.
@@ -293,14 +302,9 @@ Le tempo du sample, « Appliquer au projet », « Caler le son sur le projet »,
 - Fondu de sortie (fade out) : le son s'éteint en douceur avant la fin de sa zone DÉBUT–FIN. Pour un son en boucle, c'est la durée d'extinction quand tu appuies sur STOP. Le bouton « 0 » enlève le fondu.
 - Même sans réglage, un mini-fondu de 5 ms évite les clics quand une boucle est relancée, au STOP et quand toutes les voix sont prises.
 
-# Section Filtre
-- Passe-bas, passe-haut ou passe-bande, avec fréquence et résonance.
-
-# Section Effets
-- Reverb et Delay : la quantité de son de ce pad envoyée vers la réverbération et le delay.
-- « Réverbération et delay (communs à tous les pads) » : réverbération (taille, amortissement, niveau) et delay calé sur le tempo (1/4, 1/8 pointée, 1/8, 1/16 ; répétitions, niveau).
-
 # Section Égaliseur
+Dans la page Sample (touche SAMPLE, à gauche des pads), colonne de droite : la section « Égaliseur » est sous « Enveloppe ». Elle est repliée au départ : clique sur son titre (« Égaliseur · actif » ou « Égaliseur · coupé ») pour l'ouvrir.
+@ egaliseur | Ouvrir l'égaliseur du pad : clic sur « Égaliseur » dans l'inspecteur.
 L'égaliseur (EQ) monte ou baisse certaines fréquences du son : plus de graves, moins de « boue », plus de brillance…
 - 4 bandes : 1 Graves (tout ce qui est sous la fréquence), 2 Bas-médiums et 3 Hauts-médiums (une cloche autour de la fréquence), 4 Aigus (tout ce qui est au-dessus). Chaque bande va de −15 à +15 dB.
 - La courbe montre l'effet de l'égaliseur ; en gris derrière, le spectre de la zone DÉBUT–FIN du son, pour voir où est son énergie.
@@ -308,11 +312,19 @@ L'égaliseur (EQ) monte ou baisse certaines fréquences du son : plus de graves,
 - Sous la courbe, un curseur de gain par bande. Quand l'inspecteur est très large, les curseurs Fréquence et Largeur apparaissent aussi.
 - « Égaliseur actif » : décoche pour comparer avec le son d'origine. « ⟲ Remettre à plat » remet tout à 0 dB.
 - « Préréglage ▾ » : Plus de punch, Moins boueux, Plus brillant, Radio / téléphone, À plat.
-- L'égaliseur passe avant le filtre. Il est gardé dans le projet et s'entend à l'export.",
+- L'égaliseur passe avant le filtre. Il est gardé dans le projet et s'entend à l'export.
+
+# Section Filtre
+- Passe-bas, passe-haut ou passe-bande, avec fréquence et résonance.
+
+# Section Effets
+- Reverb et Delay : la quantité de son de ce pad envoyée vers la réverbération et le delay.
+- « Réverbération et delay (communs à tous les pads) » : réverbération (taille, amortissement, niveau) et delay calé sur le tempo (1/4, 1/8 pointée, 1/8, 1/16 ; répétitions, niveau).",
     },
     Chapter {
         title: "10. Enregistrer un son",
-        body: "Onglet « 🎙 Enregistrer » : le son enregistré va sur le pad sélectionné.
+        body: "Onglet « 🎙 Enregistrer » (page Sample, touche SAMPLE) : le son enregistré va sur le pad sélectionné.
+@ onglet-enregistrer | L'onglet Enregistrer, dans la page Sample.
 
 - Entrée : choisis le micro, une carte son, ou « 🔊 Son du Mac » pour enregistrer ce que joue ton Mac (un morceau, une vidéo…). Cette dernière demande macOS 14.6 ou plus récent ; la première fois, macOS demande l'autorisation.
 - « Démarrer au-dessus de » : l'enregistrement attend que le son dépasse ce niveau, pour ne pas garder de blanc au début. « tout de suite » démarre immédiatement.
@@ -338,6 +350,7 @@ Le choix de machine et la case Couleur sont gardés d'un lancement à l'autre.",
         title: "12. Projets, sauvegarde et export",
         body: "# Projets
 Tout est dans le menu « ☰ Fichier », en haut à droite.
+@ menu-fichier | Le menu Fichier, en haut à droite.
 - « 🗋 Nouveau projet » (Cmd+N) : repart de zéro en un clic. La lecture s'arrête, toutes les séquences et le song sont effacés (il reste une « Séquence 1 » vide d'une mesure), tous les pads sont vidés (les sons de démo aussi) et le tempo, le swing et les effets reviennent à leurs valeurs de départ (92 BPM, swing 58 %). La machine, la case Couleur et le skin ne changent pas. Pense à enregistrer avant si tu veux garder ton travail. Cmd+Z remet tout comme avant.
 - « 💾 Enregistrer le projet » (Cmd+S) : enregistre séquences, song, sons et réglages dans un fichier .mpcproj. Tous les sons sont copiés dans un dossier « nom-du-projet_sons » à côté du fichier : tu peux déplacer ou supprimer les fichiers d'origine, ou copier le projet sur un autre Mac (le .mpcproj et son dossier _sons ensemble), rien ne manquera.
 - Si un son reste introuvable à l'ouverture, l'app le cherche aussi dans le dossier _sons et à côté du projet.
@@ -359,7 +372,8 @@ Tout est dans le menu « ☰ Fichier », en haut à droite.
     },
     Chapter {
         title: "13. MIDI",
-        body: "Onglet « 🎹 MIDI ».
+        body: "Onglet « 🎹 MIDI » (page Sample, touche SAMPLE).
+@ onglet-midi | L'onglet MIDI, dans la page Sample.
 
 # Entrées : jouer avec un contrôleur
 - Branche ton contrôleur (pads, clavier) ; il apparaît dans la liste. Sinon, clique « Actualiser la liste ».
@@ -438,6 +452,148 @@ Les 4 stems sont rangés dans Musique › MPC Sampler › Stems › « nom du mo
     },
 ];
 
+/// Captures d'écran de l'aide, intégrées à l'app (dossier assets/aide). Elles sont
+/// annotées : cadres et étiquettes orange qui montrent où se trouve chaque fonction.
+pub const CAPTURES: &[(&str, &[u8])] = &[
+    (
+        "ecran-principal",
+        include_bytes!("../assets/aide/ecran-principal.png"),
+    ),
+    (
+        "bibliotheque",
+        include_bytes!("../assets/aide/bibliotheque.png"),
+    ),
+    ("grille", include_bytes!("../assets/aide/grille.png")),
+    ("pads", include_bytes!("../assets/aide/pads.png")),
+    (
+        "page-sample",
+        include_bytes!("../assets/aide/page-sample.png"),
+    ),
+    ("egaliseur", include_bytes!("../assets/aide/egaliseur.png")),
+    (
+        "table-de-mixage",
+        include_bytes!("../assets/aide/table-de-mixage.png"),
+    ),
+    (
+        "menu-fichier",
+        include_bytes!("../assets/aide/menu-fichier.png"),
+    ),
+    (
+        "onglet-enregistrer",
+        include_bytes!("../assets/aide/onglet-enregistrer.png"),
+    ),
+    (
+        "onglet-song",
+        include_bytes!("../assets/aide/onglet-song.png"),
+    ),
+    (
+        "onglet-midi",
+        include_bytes!("../assets/aide/onglet-midi.png"),
+    ),
+];
+
+/// Une ligne « @ nom | légende » : le nom de la capture et sa légende.
+pub fn capture_line(line: &str) -> Option<(&str, &str)> {
+    let rest = line.strip_prefix("@ ")?;
+    let (name, caption) = rest.split_once('|').unwrap_or((rest, ""));
+    Some((name.trim(), caption.trim()))
+}
+
+/// Image décodée d'une capture (RGBA), ou `None` si le nom est inconnu.
+pub fn decode_capture(name: &str) -> Option<egui::ColorImage> {
+    let (_, png) = CAPTURES.iter().find(|(n, _)| *n == name)?;
+    let img = image::load_from_memory_with_format(png, image::ImageFormat::Png)
+        .ok()?
+        .to_rgba8();
+    let size = [img.width() as usize, img.height() as usize];
+    Some(egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()))
+}
+
+/// Texture d'une capture, décodée une seule fois puis gardée par egui.
+fn capture_texture(ctx: &egui::Context, name: &str) -> Option<egui::TextureHandle> {
+    let id = egui::Id::unique(("aide-capture", name));
+    if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return Some(t);
+    }
+    let tex = ctx.load_texture(
+        format!("aide-{name}"),
+        decode_capture(name)?,
+        egui::TextureOptions::LINEAR,
+    );
+    ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
+    Some(tex)
+}
+
+fn zoom_id() -> egui::Id {
+    egui::Id::unique("aide-capture-agrandie")
+}
+
+/// Une capture à la largeur du texte (sans dépasser sa taille réelle) ; un clic l'agrandit.
+fn show_capture(ui: &mut egui::Ui, name: &str, caption: &str, terms: &[String]) {
+    let Some(tex) = capture_texture(ui.ctx(), name) else {
+        return;
+    };
+    let size = tex.resolution_vec2();
+    let w = ui.available_width().min(size.x).max(1.0);
+    ui.add_space(4.0);
+    let r = ui
+        .add(
+            egui::Image::new(&tex)
+                .fit_to_exact_size(egui::vec2(w, size.y * w / size.x))
+                .sense(egui::Sense::click()),
+        )
+        .on_hover_cursor(egui::CursorIcon::ZoomIn)
+        .on_hover_text("Cliquer pour agrandir");
+    if r.clicked() {
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(zoom_id(), name.to_string()));
+    }
+    if !caption.is_empty() {
+        let mut fmt = body_format(ui);
+        fmt.italics = true;
+        fmt.color = ui.visuals().weak_text_color();
+        let job = highlighted(ui, caption, terms, fmt);
+        ui.label(job);
+    }
+    ui.add_space(4.0);
+}
+
+/// Fenêtre qui montre en grand la capture cliquée dans l'aide.
+pub fn zoom_window(ctx: &egui::Context) {
+    let Some(name) = ctx.data(|d| d.get_temp::<String>(zoom_id())) else {
+        return;
+    };
+    let Some(tex) = capture_texture(ctx, &name) else {
+        return;
+    };
+    let mut open = true;
+    let screen = ctx.content_rect().size();
+    let size = tex.resolution_vec2();
+    let scale = ((screen.x - 60.0) / size.x)
+        .min((screen.y - 90.0) / size.y)
+        .clamp(0.2, 1.0);
+    let mut close = false;
+    egui::Window::new("Capture d'écran")
+        .id(egui::Id::unique("aide-capture-fenetre"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            let r = ui
+                .add(
+                    egui::Image::new(&tex)
+                        .fit_to_exact_size(size * scale)
+                        .sense(egui::Sense::click()),
+                )
+                .on_hover_text("Cliquer ou Échap pour fermer");
+            close = r.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+        });
+    if !open || close {
+        ctx.data_mut(|d| d.remove::<String>(zoom_id()));
+    }
+}
+
 /// Affiche le texte d'un chapitre, en surlignant les mots de `terms`
 /// (liste vide = rien à surligner).
 pub fn show_body(ui: &mut egui::Ui, body: &str, terms: &[String]) {
@@ -445,6 +601,8 @@ pub fn show_body(ui: &mut egui::Ui, body: &str, terms: &[String]) {
         let line = line.trim_end();
         if line.is_empty() {
             ui.add_space(6.0);
+        } else if let Some((name, caption)) = capture_line(line) {
+            show_capture(ui, name, caption, terms);
         } else if let Some(h) = line.strip_prefix("# ") {
             ui.add_space(4.0);
             let fmt = egui::TextFormat::simple(
@@ -484,7 +642,9 @@ pub fn body_format(ui: &egui::Ui) -> egui::TextFormat {
 /// Une ligne du texte sans sa marque de mise en forme, pour l'aperçu des
 /// résultats de recherche.
 pub fn plain_line(line: &str) -> String {
-    if let Some(h) = line.strip_prefix("# ") {
+    if let Some((_, caption)) = capture_line(line) {
+        format!("Capture : {caption}")
+    } else if let Some(h) = line.strip_prefix("# ") {
         h.to_string()
     } else if let Some(item) = line.strip_prefix("- ") {
         format!("• {item}")
@@ -597,7 +757,8 @@ pub fn search_in(chapters: &[Chapter], query: &str) -> Vec<SearchHit> {
     }
     let mut hits = Vec::new();
     for (i, c) in chapters.iter().enumerate() {
-        let all = fold(&format!("{}\n{}", c.title, c.body));
+        let text: Vec<String> = c.body.lines().map(searchable).collect();
+        let all = fold(&format!("{}\n{}", c.title, text.join("\n")));
         if !terms.iter().all(|t| all.contains(t.as_str())) {
             continue;
         }
@@ -615,7 +776,7 @@ pub fn search_in(chapters: &[Chapter], query: &str) -> Vec<SearchHit> {
             if let Some(h) = line.strip_prefix("# ") {
                 section = h;
             }
-            let f = fold(line);
+            let f = fold(&searchable(line));
             if terms.iter().any(|w| f.contains(w.as_str())) {
                 passages.push(Passage { section, line });
             }
@@ -627,6 +788,14 @@ pub fn search_in(chapters: &[Chapter], query: &str) -> Vec<SearchHit> {
         });
     }
     hits
+}
+
+/// Ce qu'on cherche dans une ligne : pour une capture, sa légende seulement (pas le nom du fichier).
+fn searchable(line: &str) -> String {
+    match capture_line(line.trim_end()) {
+        Some((_, caption)) => caption.to_string(),
+        None => line.to_string(),
+    }
 }
 
 /// Texte avec les passages trouvés surlignés.
@@ -654,6 +823,47 @@ pub fn highlighted(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_capture_line_points_to_a_capture_that_decodes() {
+        let mut used = Vec::new();
+        for c in CHAPTERS {
+            for line in c.body.lines() {
+                if let Some((name, caption)) = capture_line(line.trim_end()) {
+                    let img = decode_capture(name)
+                        .unwrap_or_else(|| panic!("capture inconnue « {name} » ({})", c.title));
+                    assert!(
+                        img.resolution()[0] > 100 && img.resolution()[1] > 100,
+                        "{name}"
+                    );
+                    assert!(!caption.is_empty(), "{name} sans légende");
+                    used.push(name);
+                }
+            }
+        }
+        for (name, _) in CAPTURES {
+            assert!(used.contains(name), "capture « {name} » jamais montrée");
+        }
+    }
+
+    #[test]
+    fn equalizer_location_is_documented_with_a_capture() {
+        let hits = search("egaliseur replie");
+        assert!(hits
+            .iter()
+            .any(|h| CHAPTERS[h.chapter].title.starts_with("9.")));
+        let ch9 = CHAPTERS[8].body;
+        let eq = ch9.find("# Section Égaliseur").unwrap();
+        assert!(eq < ch9.find("# Section Filtre").unwrap());
+        assert!(ch9[eq..].contains("@ egaliseur"));
+    }
+
+    #[test]
+    fn capture_file_names_are_not_searched() {
+        // « onglet-midi » est un nom de fichier : seule la légende compte.
+        assert!(search("onglet-midi").is_empty());
+        assert_eq!(plain_line("@ pads | Les pads."), "Capture : Les pads.");
+    }
 
     #[test]
     fn chapters_are_numbered_in_order_and_not_empty() {
