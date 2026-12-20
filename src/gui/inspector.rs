@@ -657,9 +657,9 @@ impl App {
             "Réverbération et delay (communs à tous les pads)",
             "",
         ))
-            .id_salt("insp-fx-common")
-            .default_open(false)
-            .show(ui, |ui| self.fx_common_ui(ui));
+        .id_salt("insp-fx-common")
+        .default_open(false)
+        .show(ui, |ui| self.fx_common_ui(ui));
     }
 
     fn fx_common_ui(&mut self, ui: &mut egui::Ui) {

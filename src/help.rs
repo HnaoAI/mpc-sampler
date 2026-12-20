@@ -397,18 +397,15 @@ Choisis une sortie MIDI : la séquence y est envoyée pendant la lecture, avec l
 - Le bouton ⟳ à côté de la version relance la recherche.",
     },
     Chapter {
-        title: "15. Séparer un morceau en stems",
-        body: "L'onglet « ✂ Stems » (page Sample, touche SAMPLE) sépare un morceau en 4 pistes : voix, batterie, basse et autres. Pratique pour récupérer un break de batterie, une ligne de basse ou une voix a cappella.
+        title: "15. Séparer le son d'un pad en stems",
+        body: "Le bouton « ✂ Stems » de la page Sample sépare le son d'un pad en 4 pistes : voix, batterie, basse et autres. Pratique pour récupérer un break de batterie, une ligne de basse ou une voix a cappella.
 
 # Séparer
-- Clique sur « 📂 Choisir un morceau… » : WAV, AIFF, MP3, FLAC, OGG ou M4A.
-- Clique sur « ✂ Séparer en 4 stems ». La barre montre l'avancement : compte environ 12 s par minute de musique sur un Mac M3.
-- Pendant le calcul, tu peux continuer à jouer et à éditer : la séparation tourne à part.
-
-# Séparer le son d'un pad
-- Dans l'onglet « 〰 Sample », choisis le pad puis clique sur « ✂ Stems ».
+- Dans l'onglet « 〰 Sample » (touche SAMPLE), choisis le pad puis clique sur « ✂ Stems ».
 - C'est la zone jouée du pad (entre DÉBUT et FIN) qui est séparée : découpe d'abord si tu ne veux qu'un passage. Ça marche aussi pour un son enregistré au micro ou étiré au tempo.
-- L'onglet « ✂ Stems » s'ouvre tout seul et la séparation démarre. La suite est la même (écouter, poser sur les pads).
+- Pour séparer un morceau entier, charge-le d'abord sur un pad.
+- L'onglet « ✂ Stems » s'ouvre tout seul et la séparation démarre. La barre montre l'avancement : compte environ 12 s par minute de musique sur un Mac M3.
+- Pendant le calcul, tu peux continuer à jouer et à éditer : la séparation tourne à part.
 
 # Écouter et poser sur les pads
 - Chaque stem a sa ligne de boutons : « ▶ Écouter » le fait entendre, « ■ Arrêter » le coupe.
@@ -417,7 +414,7 @@ Choisis une sortie MIDI : la séquence y est envoyée pendant la lecture, avec l
 - « ⬇ Exporter… » enregistre un stem en WAV, AIFF, FLAC ou MP3.
 
 # Où sont les fichiers
-Les 4 stems sont rangés dans Musique › MPC Sampler › Stems › « nom du morceau - stems ». Le son d'un pad passe par Musique › MPC Sampler › Stems › Sons des pads. Clique sur le chemin affiché pour ouvrir le dossier dans le Finder.
+Les 4 stems sont rangés dans Musique › MPC Sampler › Stems › « nom du son - stems ». Si seule une partie du son est jouée, cette partie passe par Musique › MPC Sampler › Stems › Sons des pads. Clique sur le chemin affiché pour ouvrir le dossier dans le Finder.
 
 # Premier usage
 - Le modèle de séparation (HT-Demucs, environ 200 Mo) se télécharge une seule fois, avec sa propre barre de progression. Il faut une connexion Internet pour cette fois-là.
@@ -845,6 +842,20 @@ mod tests {
         for (name, _) in CAPTURES {
             assert!(used.contains(name), "capture « {name} » jamais montrée");
         }
+    }
+
+    #[test]
+    fn stems_only_from_a_pad() {
+        let ch = CHAPTERS
+            .iter()
+            .find(|c| c.title.starts_with("15."))
+            .unwrap();
+        assert!(ch.title.contains("pad"));
+        assert!(!ch.body.contains("Choisir un morceau"));
+        assert!(ch.body.contains("clique sur « ✂ Stems »"));
+        assert!(search("separer stems")
+            .iter()
+            .any(|h| CHAPTERS[h.chapter].title.starts_with("15.")));
     }
 
     #[test]

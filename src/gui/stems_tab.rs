@@ -1,5 +1,5 @@
-//! Onglet « ✂ Stems » : sépare un morceau en voix, batterie, basse et autres, fait écouter
-//! chaque stem et les pose sur des pads.
+//! Onglet « ✂ Stems » : sépare le son d'un pad (bouton « ✂ Stems » de l'onglet Sample) en
+//! voix, batterie, basse et autres, fait écouter chaque stem et les pose sur des pads.
 //!
 //! La séparation (plusieurs secondes, 4 à 5 Go de mémoire) tourne dans un thread à part ;
 //! l'interface lit son avancement dans un canal à chaque image.
@@ -21,6 +21,10 @@ use crate::stems::{self, Progress, Separation, StemKind};
 /// Libellés du bouton d'écoute d'un stem.
 const LISTEN_LABEL: &str = "▶ Écouter";
 const STOP_LABEL: &str = "■ Arrêter";
+/// Onglet vide : on sépare le son d'un pad depuis l'onglet Sample.
+const EMPTY_HINT: &str =
+    "Dans l'onglet « 〰 Sample », choisis un pad puis clique sur « ✂ Stems » : \
+     voix, batterie, basse et autres apparaîtront ici, prêts à poser sur les pads.";
 
 /// Couleur de chaque stem (pastille).
 pub(super) fn stem_colour(kind: StemKind) -> Color32 {
@@ -61,6 +65,7 @@ enum Msg {
 
 #[derive(Default)]
 pub(super) struct StemsState {
+    /// Fichier séparé : celui du pad, ou la zone du pad écrite en WAV.
     song: Option<PathBuf>,
     job: Option<Receiver<Msg>>,
     progress: Option<Progress>,
@@ -77,17 +82,6 @@ pub(super) struct StemsState {
     previewing: Option<(usize, Instant)>,
     /// Pad dont vient le morceau (bouton « ✂ Stems » de l'onglet Sample).
     from_pad: Option<usize>,
-}
-
-impl StemsState {
-    /// État de départ. `MPC_SAMPLER_STEMS_SONG=<fichier>` présélectionne un morceau (essais
-    /// et captures d'écran sans boîte de dialogue).
-    pub(super) fn from_env() -> Self {
-        Self {
-            song: std::env::var_os("MPC_SAMPLER_STEMS_SONG").map(PathBuf::from),
-            ..Default::default()
-        }
-    }
 }
 
 /// Où ranger les stems : ~/Music/MPC Sampler/Stems (dossier « Musique » du Mac).
@@ -192,58 +186,29 @@ impl App {
     pub(super) fn stems_tab(&mut self, ui: &mut egui::Ui) {
         let busy = self.stems.job.is_some() || self.stems.placing.is_some();
 
-        // Morceau, bouton Séparer, avancement.
+        // Son du pad en cours de séparation (ou séparé) et avancement.
         ui.horizontal(|ui| {
-            if ui
-                .add_enabled(!busy, egui::Button::new("📂 Choisir un morceau…"))
-                .clicked()
-            {
-                if let Some(p) = rfd::FileDialog::new()
-                    .add_filter("Audio", formats::READ_EXTENSIONS)
-                    .pick_file()
-                {
-                    self.stems.song = Some(p);
-                    self.stems.from_pad = None;
-                    self.stems.error = None;
-                }
-            }
-            match &self.stems.song {
-                Some(p) => {
+            match (&self.stems.song, self.stems.from_pad) {
+                (Some(p), Some(pad)) => {
                     let name = p
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_default();
-                    let same = self
+                    let name = format!("Son du pad {} ({name})", pad + 1);
+                    let done = self
                         .stems
                         .result
                         .as_ref()
                         .filter(|_| !busy)
                         .map(|r| r.sep.duree_morceau);
-                    let name = match self.stems.from_pad {
-                        Some(pad) => format!("son du pad {} ({name})", pad + 1),
-                        None => name,
-                    };
-                    match same {
+                    match done {
                         Some(d) => ui.label(format!("{name} · {}", duration_label(d))),
                         None => ui.label(name),
                     };
                 }
-                None => {
-                    ui.weak("aucun morceau choisi");
+                _ => {
+                    ui.weak("Aucun son séparé pour l'instant");
                 }
-            }
-            let can = self.stems.song.is_some() && !busy;
-            let go = ui
-                .add_enabled(
-                    can,
-                    egui::Button::new(
-                        egui::RichText::new("✂ Séparer en 4 stems").color(Color32::WHITE),
-                    )
-                    .fill(Color32::from_rgb(208, 106, 30)),
-                )
-                .on_hover_text("Environ 12 s par minute de musique sur un Mac M3");
-            if go.clicked() {
-                self.start_separation(ui.ctx().clone());
             }
             self.progress_ui(ui);
         });
@@ -257,10 +222,7 @@ impl App {
             self.stems_rows(ui);
         } else {
             ui.add_space(8.0);
-            ui.weak(
-                "Choisis un morceau (WAV, AIFF, MP3, FLAC, OGG, M4A), puis « Séparer » : \
-                 voix, batterie, basse et autres apparaîtront ici, prêts à poser sur les pads.",
-            );
+            ui.weak(EMPTY_HINT);
             ui.add_space(8.0);
         }
         if !stems::model_is_cached() {
@@ -825,5 +787,49 @@ mod tests {
             assert_eq!(count(&format!("Pad {pad}")), 1);
         }
         assert!(texts.iter().any(|t| t.starts_with("⬇ Poser les 4 stems")));
+    }
+
+    /// L'onglet ne propose plus de choisir un morceau : on sépare le son d'un pad depuis
+    /// l'onglet Sample. Demande une sortie audio (App::new) :
+    /// `cargo test --features stems -- --ignored`.
+    #[test]
+    #[ignore]
+    fn plus_de_choix_de_morceau() {
+        let _audio = super::super::tests::audio_lock();
+        let ctx = egui::Context::default();
+        let mut app = App::new(None, ctx.clone()).unwrap();
+        let texts = |app: &mut App| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200.0, 400.0),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| app.stems_tab(ui));
+            });
+            out.textures_delta.clear();
+            flat_shapes(&out)
+                .into_iter()
+                .filter_map(|s| match s {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let vide = texts(&mut app);
+        assert!(!vide.contains("Choisir un morceau"), "{vide}");
+        assert!(!vide.contains("Séparer en 4 stems"), "{vide}");
+        assert!(vide.contains("Aucun son séparé"), "{vide}");
+        assert!(vide.contains("clique sur « ✂ Stems »"), "{vide}");
+
+        // Son venu d'un pad : son nom s'affiche, toujours sans choix de morceau.
+        app.stems.song = Some(PathBuf::from("Pad 3 - Break.wav"));
+        app.stems.from_pad = Some(2);
+        let pad = texts(&mut app);
+        assert!(pad.contains("Son du pad 3 (Pad 3 - Break.wav)"), "{pad}");
+        assert!(!pad.contains("Choisir un morceau"), "{pad}");
     }
 }
