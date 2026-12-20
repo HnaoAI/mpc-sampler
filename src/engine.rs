@@ -1322,6 +1322,20 @@ mod tests {
     }
 
     #[test]
+    fn relaunch_after_stop_pad_replaces_the_old_playback() {
+        // Écoute de la page Sample : StopPad puis Trigger = seule la nouvelle lecture reste.
+        let mut e = Engine::new(1000);
+        e.set_sample(0, Arc::new(Sample::new("a", vec![0.1; 1000])));
+        e.trigger(0, 127);
+        let one = render_flat(&mut e, 10)[5];
+        e.stop_pad(0);
+        e.trigger(0, 127);
+        let y = render_flat(&mut e, 40);
+        assert!((y[39] - one).abs() < 1e-3, "{} vs {}", y[39], one);
+        assert_eq!(e.voices.iter().filter(|v| !v.releasing()).count(), 1);
+    }
+
+    #[test]
     fn polyphony_is_capped() {
         let mut e = Engine::new(9600);
         e.set_sample(0, Arc::new(Sample::new("long", vec![0.01; 1000])));

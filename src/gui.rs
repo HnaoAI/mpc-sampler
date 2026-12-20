@@ -1088,6 +1088,13 @@ impl App {
         }
     }
 
+    /// Écoute du sample (page Sample) : relancer coupe l'écoute en cours (mini-fondu anti-clic)
+    /// au lieu de superposer les deux lectures.
+    fn listen_pad(&mut self, pad: usize) {
+        self.ctrl.send(Command::StopPad(pad));
+        self.pad_hit(pad, self.default_velocity.max(100), false);
+    }
+
     /// Inscrit une note jouée à `pos` (tick dans la section `section`), quantifiée selon le réglage.
     /// `live` : le coup a déjà été entendu, il ne faut pas le rejouer s'il est calé juste après.
     fn record_note(&mut self, pad: usize, velocity: u8, section: u32, pos: u32, live: bool) {
@@ -2109,7 +2116,7 @@ impl App {
                 self.clear_pad(pad);
             }
             if ui.button("▶ Écouter").clicked() {
-                self.pad_hit(pad, self.default_velocity.max(100), false);
+                self.listen_pad(pad);
             }
             if loop_button(ui, self.pads[pad].looping)
                 .on_hover_text(
@@ -2283,7 +2290,7 @@ impl App {
                                 .on_hover_text("Écouter le sample, de DÉBUT à FIN (en boucle si « Boucle » est allumé)")
                                 .clicked()
                             {
-                                self.pad_hit(pad, self.default_velocity.max(100), false);
+                                self.listen_pad(pad);
                             }
                         });
                         ui.vertical(|ui| {
