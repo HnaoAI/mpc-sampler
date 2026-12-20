@@ -4273,7 +4273,7 @@ impl App {
         egui::Window::new("❓ Aide")
             .open(&mut open)
             .collapsible(false)
-            .default_size([820.0, 560.0])
+            .default_size([960.0, 660.0])
             .min_size([600.0, 360.0])
             .show(ctx, |ui| {
                 let terms = help::query_terms(query);
@@ -4387,6 +4387,9 @@ impl App {
                 });
             });
         self.help_open = open;
+        if open {
+            help::zoom_window(ctx);
+        }
     }
 
     /// Fenêtre « Nouvelle version disponible ».

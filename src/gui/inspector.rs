@@ -44,12 +44,24 @@ fn ms_label(v: f32) -> String {
 }
 
 /// Titre d'une section : son nom, puis un résumé discret de ses réglages (utile replié).
-fn section_title(name: &str, summary: &str) -> egui::RichText {
-    if summary.is_empty() {
-        egui::RichText::new(name).strong()
+/// Le texte est surligné de gris (un peu plus clair que le bouton « ■ Stop » de la page
+/// Sample) pour bien repérer chaque section.
+fn section_title(ui: &egui::Ui, name: &str, summary: &str) -> egui::RichText {
+    let text = if summary.is_empty() {
+        format!("\u{a0}{name}\u{a0}")
     } else {
-        egui::RichText::new(format!("{name}  ·  {summary}")).strong()
-    }
+        format!("\u{a0}{name}  ·  {summary}\u{a0}")
+    };
+    // Gris un peu plus clair que le fond des boutons en thème sombre ; gris clair en thème
+    // clair (le fond des boutons y est blanc).
+    let v = ui.visuals();
+    let base = v.widgets.inactive.weak_bg_fill;
+    let bg = if v.dark_mode {
+        base.lerp_to_gamma(egui::Color32::WHITE, 0.26)
+    } else {
+        egui::Color32::from_gray(0xe2)
+    };
+    egui::RichText::new(text).strong().background_color(bg)
 }
 
 impl App {
@@ -395,7 +407,7 @@ impl App {
                     p.tune,
                     if looping { " · boucle" } else { "" }
                 );
-                egui::CollapsingHeader::new(section_title("Son", &summary))
+                egui::CollapsingHeader::new(section_title(ui, "Son", &summary))
                     .id_salt("insp-son")
                     .default_open(true)
                     .show(ui, |ui| self.inspector_sound(ui));
@@ -408,7 +420,7 @@ impl App {
                         }
                         _ => String::new(),
                     };
-                    egui::CollapsingHeader::new(section_title("Tempo du son", &summary))
+                    egui::CollapsingHeader::new(section_title(ui, "Tempo du son", &summary))
                         .id_salt("insp-tempo")
                         .default_open(true)
                         .show(ui, |ui| self.tempo_ui(ui, &full));
@@ -416,13 +428,13 @@ impl App {
 
                 let p = self.pads[pad].params;
                 let summary = format!("{} / {}", ms_label(p.fade_in_ms), ms_label(p.fade_out_ms));
-                egui::CollapsingHeader::new(section_title("Enveloppe", &summary))
+                egui::CollapsingHeader::new(section_title(ui, "Enveloppe", &summary))
                     .id_salt("insp-env")
                     .default_open(true)
                     .show(ui, |ui| self.inspector_envelope(ui));
 
                 let summary = if p.eq.on { "actif" } else { "coupé" };
-                egui::CollapsingHeader::new(section_title("Égaliseur", summary))
+                egui::CollapsingHeader::new(section_title(ui, "Égaliseur", summary))
                     .id_salt("insp-eq")
                     .default_open(false)
                     .show(ui, |ui| self.eq_tab(ui));
@@ -432,7 +444,7 @@ impl App {
                 } else {
                     format!("{} · {}", p.filter.label(), hz(p.cutoff_hz))
                 };
-                egui::CollapsingHeader::new(section_title("Filtre", &summary))
+                egui::CollapsingHeader::new(section_title(ui, "Filtre", &summary))
                     .id_salt("insp-filtre")
                     .default_open(false)
                     .show(ui, |ui| self.inspector_filter(ui));
@@ -442,7 +454,7 @@ impl App {
                     p.reverb_send * 100.0,
                     p.delay_send * 100.0
                 );
-                egui::CollapsingHeader::new(section_title("Effets", &summary))
+                egui::CollapsingHeader::new(section_title(ui, "Effets", &summary))
                     .id_salt("insp-fx")
                     .default_open(false)
                     .show(ui, |ui| self.inspector_effects(ui));
@@ -640,7 +652,11 @@ impl App {
             self.apply_params(pad);
         }
         ui.add_space(4.0);
-        egui::CollapsingHeader::new("Réverbération et delay (communs à tous les pads)")
+        egui::CollapsingHeader::new(section_title(
+            ui,
+            "Réverbération et delay (communs à tous les pads)",
+            "",
+        ))
             .id_salt("insp-fx-common")
             .default_open(false)
             .show(ui, |ui| self.fx_common_ui(ui));
