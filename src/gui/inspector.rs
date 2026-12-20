@@ -44,7 +44,7 @@ fn ms_label(v: f32) -> String {
 }
 
 /// Titre d'une section : son nom, puis un résumé discret de ses réglages (utile replié).
-/// Le texte est surligné du même gris que le fond des boutons (comme « ■ Stop » de la page
+/// Le texte est surligné de gris (un peu plus clair que le bouton « ■ Stop » de la page
 /// Sample) pour bien repérer chaque section.
 fn section_title(ui: &egui::Ui, name: &str, summary: &str) -> egui::RichText {
     let text = if summary.is_empty() {
@@ -52,9 +52,16 @@ fn section_title(ui: &egui::Ui, name: &str, summary: &str) -> egui::RichText {
     } else {
         format!("\u{a0}{name}  ·  {summary}\u{a0}")
     };
-    egui::RichText::new(text)
-        .strong()
-        .background_color(ui.visuals().widgets.inactive.weak_bg_fill)
+    // Gris un peu plus clair que le fond des boutons en thème sombre ; gris clair en thème
+    // clair (le fond des boutons y est blanc).
+    let v = ui.visuals();
+    let base = v.widgets.inactive.weak_bg_fill;
+    let bg = if v.dark_mode {
+        base.lerp_to_gamma(egui::Color32::WHITE, 0.26)
+    } else {
+        egui::Color32::from_gray(0xe2)
+    };
+    egui::RichText::new(text).strong().background_color(bg)
 }
 
 impl App {
