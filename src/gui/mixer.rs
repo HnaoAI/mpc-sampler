@@ -406,8 +406,14 @@ fn fader(
     resp
 }
 
-/// Touche « TABLE DE MIXAGE » de la barre du haut, à droite de la molette de vélocité.
-pub(super) fn mixer_key(ui: &mut egui::Ui, skin: Skin) -> egui::Response {
+/// Grande touche carrée à pictogramme (TABLE DE MIXAGE, SAMPLE), dans la colonne à gauche
+/// des pads. `icon` dessine le pictogramme dans la face de la touche.
+fn big_key(
+    ui: &mut egui::Ui,
+    skin: Skin,
+    label: &str,
+    icon: impl FnOnce(&egui::Painter, Rect),
+) -> egui::Response {
     let p = skin.palette();
     let size = Vec2::new(skin::KEY_SIZE.x + 20.0, 87.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
@@ -438,33 +444,65 @@ pub(super) fn mixer_key(ui: &mut egui::Ui, skin: Skin) -> egui::Response {
     if paper {
         painter.rect_stroke(face, 0.0, Stroke::new(1.5, p.ink), egui::StrokeKind::Inside);
     }
-    // Trois petits faders à des hauteurs différentes.
-    for (k, h) in [0.35f32, 0.7, 0.5].iter().enumerate() {
-        let x = face.left() + face.width() * (0.3 + 0.2 * k as f32);
-        let (t, b) = (face.top() + 10.0, face.bottom() - 10.0);
-        painter.line_segment(
-            [Pos2::new(x, t), Pos2::new(x, b)],
-            Stroke::new(2.0, Color32::from_gray(15)),
-        );
-        let y = b - h * (b - t);
-        painter.rect_filled(
-            Rect::from_center_size(Pos2::new(x, y), Vec2::new(12.0, 7.0)),
-            CornerRadius::same(1),
-            Color32::from_gray(210),
-        );
-        painter.line_segment(
-            [Pos2::new(x - 5.0, y), Pos2::new(x + 5.0, y)],
-            Stroke::new(1.0, Color32::from_rgb(255, 150, 40)),
-        );
-    }
+    icon(&painter, face);
     painter.text(
         Pos2::new(rect.center().x, rect.bottom() - 10.0),
         Align2::CENTER_CENTER,
-        "TABLE DE MIXAGE",
+        label,
         FontId::proportional(10.5),
         p.text,
     );
     resp
+}
+
+/// Touche « TABLE DE MIXAGE » : trois petits faders.
+pub(super) fn mixer_key(ui: &mut egui::Ui, skin: Skin) -> egui::Response {
+    big_key(ui, skin, "TABLE DE MIXAGE", |painter, face| {
+        for (k, h) in [0.35f32, 0.7, 0.5].iter().enumerate() {
+            let x = face.left() + face.width() * (0.3 + 0.2 * k as f32);
+            let (t, b) = (face.top() + 10.0, face.bottom() - 10.0);
+            painter.line_segment(
+                [Pos2::new(x, t), Pos2::new(x, b)],
+                Stroke::new(2.0, Color32::from_gray(15)),
+            );
+            let y = b - h * (b - t);
+            painter.rect_filled(
+                Rect::from_center_size(Pos2::new(x, y), Vec2::new(12.0, 7.0)),
+                CornerRadius::same(1),
+                Color32::from_gray(210),
+            );
+            painter.line_segment(
+                [Pos2::new(x - 5.0, y), Pos2::new(x + 5.0, y)],
+                Stroke::new(1.0, Color32::from_rgb(255, 150, 40)),
+            );
+        }
+    })
+}
+
+/// Touche « SAMPLE » : une forme d'onde de coup de batterie (attaque puis chute).
+pub(super) fn sample_key(ui: &mut egui::Ui, skin: Skin) -> egui::Response {
+    let accent = skin.palette().accent;
+    big_key(ui, skin, "SAMPLE", |painter, face| {
+        let (l, r) = (face.left() + 10.0, face.right() - 10.0);
+        let mid = face.center().y;
+        let h = face.height() / 2.0 - 9.0;
+        painter.line_segment(
+            [Pos2::new(l, mid), Pos2::new(r, mid)],
+            Stroke::new(1.0, Color32::from_gray(150)),
+        );
+        let n = ((r - l) / 2.0) as usize;
+        for i in 0..n {
+            let t = i as f32 / n as f32;
+            // Deux coups qui retombent, avec un peu d'irrégularité.
+            let local = (t * 2.0).fract();
+            let a = h * (-local * 4.0).exp() * (0.55 + 0.45 * ((i * 7 % 5) as f32 / 4.0));
+            let x = l + i as f32 * 2.0;
+            painter.line_segment(
+                [Pos2::new(x, mid - a), Pos2::new(x, mid + a)],
+                Stroke::new(1.2, accent),
+            );
+        }
+    })
 }
 
 impl App {
@@ -476,12 +514,12 @@ impl App {
         }
     }
 
-    /// L'écran de la table de mixage, à la place de la grille et du panneau du bas.
+    /// L'écran de la table de mixage, à la place du séquenceur et des pads.
     pub(super) fn mixer_ui(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             if ui
                 .add_sized([150.0, 30.0], egui::Button::new("◀ Séquenceur"))
-                .on_hover_text("Revenir à la grille et au panneau du bas (Échap)")
+                .on_hover_text("Revenir au séquenceur et aux pads (Échap)")
                 .clicked()
             {
                 self.mixer_open = false;
@@ -494,7 +532,7 @@ impl App {
             ui.vertical(|ui| {
                 ui.weak("Glisser un bouton ou un fader vers le haut, molette pour régler fin.");
                 ui.weak("Double-clic : retour à la valeur normale (0 dB, centre).");
-                ui.weak("Clic sur un nom : choisit le pad (panneau du bas et inspecteur).");
+                ui.weak("Clic sur un nom : choisit le pad (page Sample).");
             });
         });
         ui.add_space(6.0);

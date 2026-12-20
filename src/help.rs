@@ -25,7 +25,7 @@ Un kit de batterie acoustique est déjà chargé : chaque ligne du séquenceur e
 
 # Et ensuite
 - Mets tes propres sons : glisse un son de la bibliothèque (à gauche) sur une ligne de la grille, ou charge tout un kit depuis son onglet « Kits » (chapitre 2).
-- Règle le son choisi dans l'inspecteur, à droite : volume, accord, enveloppe, égaliseur, filtre, effets (chapitre 9).
+- Règle le son choisi dans la page Sample (touche SAMPLE, à gauche des pads) : forme d'onde, et à droite l'inspecteur avec volume, accord, enveloppe, égaliseur, filtre, effets (chapitres 8 et 9).
 - Enregistre ton travail avec « ☰ Fichier › Enregistrer le projet » (Cmd+S). De toute façon, l'app fait une sauvegarde automatique toutes les 30 secondes.
 - Une erreur ? Cmd+Z annule la dernière opération.
 - Pour partir d'une page blanche (sans les sons et la boucle de démo) : « ☰ Fichier › Nouveau projet » (Cmd+N, chapitre 12).
@@ -36,18 +36,22 @@ Un kit de batterie acoustique est déjà chargé : chaque ligne du séquenceur e
 - Clique sur un passage pour ouvrir son chapitre (les mots restent surlignés), « ← Résultats » pour revenir à la liste, ✕ pour effacer la recherche.
 
 # Faire une boucle à partir d'un son
-- Charge un morceau ou un break sur un pad, puis regarde la section « Tempo du son » de l'inspecteur, à droite.
+- Charge un morceau ou un break sur un pad, ouvre la page Sample (touche SAMPLE) et regarde la section « Tempo du son » de l'inspecteur, à droite.
 - « ⇥ Appliquer au projet » met le séquenceur au même tempo. À l'inverse, « ⇤ Caler le son sur le projet » met le son au tempo du séquenceur, sans changer sa hauteur.
 - « ⟲ 1 mesure » ou « ⟲ 2 mesures » découpe une boucle exacte ; ajuste DÉBUT et FIN à la souris si besoin (chapitre 8).",
     },
     Chapter {
         title: "2. L'écran et le transport",
         body: "# L'écran en un coup d'œil
-- En haut, une seule barre : l'écran LCD, les touches REC / STOP / PLAY / PAUSE, la molette de vélocité, la touche TABLE DE MIXAGE, le tempo, le swing et la machine. Tout à droite : la version, « ☰ Fichier » (Nouveau, Ouvrir, Enregistrer, Charger un kit, Exporter l'audio, Grille texte, Skin), « Thème clair / sombre » et « ❓ Aide ».
-- Au milieu : la barre de la séquence et la grille.
-- En bas : le panneau du sample (forme d'onde en grand), avec les onglets Enregistrer, Song, MIDI et Stems.
+- En haut, une seule barre : l'écran LCD, les touches REC / STOP / PLAY / PAUSE, le tempo, le swing et la machine. Tout à droite : la version, « ☰ Fichier » (Nouveau, Ouvrir, Enregistrer, Charger un kit, Exporter l'audio, Grille texte, Skin), « Thème clair / sombre » et « ❓ Aide ».
+- Au milieu : la barre de la séquence et la grille du séquenceur.
+- En bas : les 16 pads en 4 × 4, comme sur la MPC (chapitre 4). À leur gauche, en colonne : la molette de vélocité, la touche TABLE DE MIXAGE et la touche SAMPLE. À leur droite : FULL LEVEL, 16 LEVELS et NOTE REPEAT.
 - À gauche : la bibliothèque (sons, kits, projets), décrite plus bas.
-- À droite : l'inspecteur, avec tous les réglages du pad choisi (chapitre 9). Les bords des panneaux se glissent pour les élargir.
+
+# Les deux autres écrans
+- La touche SAMPLE ouvre la page Sample sur toute la fenêtre : la forme d'onde en grand (chapitre 8), avec les onglets Sample, Enregistrer, Stems, Song et MIDI ; à gauche, des petits pads pour choisir le pad à éditer ; à droite, l'inspecteur avec tous les réglages du pad choisi (chapitre 9). « ◀ Séquenceur » ou Échap pour revenir. La barre du haut reste affichée.
+- La touche TABLE DE MIXAGE ouvre la console (chapitre 9). « ◀ Séquenceur » ou Échap pour revenir.
+- Les bords des panneaux se glissent pour les élargir.
 
 # La bibliothèque (à gauche)
 - Onglet « Sons » : les sons de ton dossier (au départ, ton dossier Musique). « Choisir le dossier… » en change ; il est gardé d'un lancement à l'autre. Clique sur un dossier pour l'ouvrir, ⬆ pour remonter, ⟳ pour relire.
@@ -87,7 +91,7 @@ Il affiche la séquence en cours, la mesure et le temps qui jouent, le tempo, le
 - S (Solo) : n'entend que cette piste. Tu peux mettre plusieurs pistes en solo.
 - Le petit bouton rond (volume) : règle le volume de la piste, de silence (tout à gauche) à +6 dB. Glisse vers le haut ou la droite pour monter, vers le bas ou la gauche pour baisser, ou utilise la molette (1 dB par cran). Maj en glissant : réglage fin. Double-clic : retour à 0 dB. Passe la souris dessus pour lire la valeur. L'arc devient rouge au-dessus de 0 dB et gris quand la piste est coupée. C'est le même réglage que « Volume » dans la section Son de l'inspecteur.
 - Le numéro : joue le pad.
-- Le nom : sélectionne le pad : sa forme d'onde s'affiche en bas et ses réglages dans l'inspecteur, à droite.
+- Le nom : sélectionne le pad : sa forme d'onde et ses réglages sont dans la page Sample (touche SAMPLE).
 - Clic droit sur le nom : renomme la piste. Tape le nouveau nom puis Entrée (ou clique ailleurs) ; Échap annule. Le nom est gardé dans le projet et Cmd+Z le remet.
 - La petite croix ✕ au bout de la ligne : retire la ligne (voir « Moins de lignes »).
 
@@ -113,11 +117,18 @@ Il affiche la séquence en cours, la mesure et le temps qui jouent, le tempo, le
 - Q S D F = pads 5 à 8
 - A Z E R = pads 9 à 12
 - 1 2 3 4 = pads 13 à 16
-- À la souris : clique sur le numéro au début de la ligne.
+- À la souris : clique sur un des 16 pads sous le séquenceur (ou sur le numéro au début d'une ligne). Le pad joue dès que tu appuies, s'allume en orange et devient le pad choisi (contour clair).
 - Avec un contrôleur MIDI : voir le chapitre MIDI.
 
+# Les 16 pads sous le séquenceur
+- Ils sont disposés comme sur la machine : pad 1 en bas à gauche, pad 16 en haut à droite, dans le même ordre que les touches du clavier. Chaque pad affiche son numéro, sa touche et le nom de son son.
+- Glisse un son de la bibliothèque sur un pad pour l'y charger.
+- FULL LEVEL : tous les coups partent à la vélocité maximale (127), quelle que soit la molette de vélocité. Rappuie pour l'arrêter.
+- 16 LEVELS : le son du pad choisi joue sur les 16 pads, du plus doux (pad 1, vélocité 8) au plus fort (pad 16, vélocité 127), comme sur la MPC60. Chaque pad affiche sa vélocité ; en enregistrement, les coups s'inscrivent sur la ligne de ce son. Rappuie pour retrouver les 16 sons. FULL LEVEL et 16 LEVELS ne marchent pas ensemble : allumer l'un éteint l'autre.
+- NOTE REPEAT : tenir un pad le rejoue en rythme (le pas se règle dans la barre de la séquence, chapitre 5).
+
 # Régler un pad
-Clique sur le nom du son au début de sa ligne. Le panneau du bas affiche sa forme d'onde et l'inspecteur, à droite, ses réglages : volume, accord, enveloppe, égaliseur, filtre, effets.",
+Choisis-le (clic sur un pad ou sur le nom de sa ligne), puis appuie sur la touche SAMPLE, à gauche des pads : la page Sample affiche sa forme d'onde et l'inspecteur, à droite, ses réglages : volume, accord, enveloppe, égaliseur, filtre, effets.",
     },
     Chapter {
         title: "5. Enregistrer en direct",
@@ -153,7 +164,7 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
     },
     Chapter {
         title: "7. La molette de vélocité",
-        body: "La molette graduée de la barre du haut, à droite des touches de transport, règle la vélocité, c'est-à-dire la force d'un coup (1 à 127).
+        body: "La molette graduée à gauche des pads, au-dessus de la touche TABLE DE MIXAGE, règle la vélocité, c'est-à-dire la force d'un coup (1 à 127).
 
 - Quand tu poses une note ou tournes la molette de la souris sur une note, la molette s'y attache : elle affiche « Pad n · mesure.temps » et règle cette note-là.
 - Sinon, elle règle la force des nouvelles notes (« Nouvelles notes »).
@@ -161,7 +172,7 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
     },
     Chapter {
         title: "8. Éditer un sample",
-        body: "Onglet « 〰 Sample », pour le pad sélectionné.
+        body: "Page Sample (touche SAMPLE, à gauche des pads), onglet « 〰 Sample », pour le pad sélectionné.
 
 # Charger, écouter, retirer
 - « 📂 Charger un son » : WAV, AIFF, MP3, FLAC, OGG, M4A/AAC, CAF. Tu peux aussi glisser un son depuis la bibliothèque, à gauche (chapitre 2).
@@ -239,10 +250,12 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 - Sous la réglette : l'écart en %, et le tempo du son à cette vitesse quand il est connu (sinon le rapport de vitesse, ×1.040 par exemple). Pour accélérer sans changer la hauteur, utilise plutôt « ⇤ Caler le son sur le projet ».
 - Le réglage est propre à chaque pad, s'ajoute à l'Accord (section Son de l'inspecteur), est gardé dans le projet et Cmd + Z l'annule.
 
-# Plein écran
-- « ⛶ Plein écran », à droite des onglets, agrandit le panneau du bas sur toute la hauteur de la fenêtre : la forme d'onde devient bien plus haute, pratique pour placer DÉBUT et FIN au plus près. L'inspecteur reste à droite. Marche aussi pour les autres onglets du bas.
+# La page Sample en plein écran
+- La touche SAMPLE, à gauche des pads, ouvre la page Sample sur toute la fenêtre (à la place du séquenceur et des pads) : la forme d'onde prend toute la hauteur, pratique pour placer DÉBUT et FIN au plus près. L'inspecteur est à droite.
+- À gauche, les petits pads 4 × 4 servent à choisir le pad à éditer (un clic le choisit sans le jouer). Tu peux aussi y glisser un son de la bibliothèque.
+- En haut à droite, les onglets Sample, Enregistrer, Stems, Song et MIDI.
 - Sous la forme d'onde, deux grosses touches servent à écouter le sample : PLAY joue la zone entre DÉBUT et FIN (en boucle si « Boucle » est cochée), sa lumière verte reste allumée pendant que le son joue et le temps écoulé s'affiche à côté (« 0.19 s / 0.60 s ») ; STOP coupe le son en douceur, sans clic. Ces touches ne lancent ni n'arrêtent la séquence : c'est le PLAY / STOP du transport, dans la barre du haut, qui fait ça.
-- « 🗗 Réduire » ou la touche Échap ramène la grille. Les pads au clavier et Espace (lecture) marchent toujours en plein écran.
+- « ◀ Séquenceur » ou la touche Échap ramène le séquenceur et les pads. Les pads au clavier et Espace (lecture) marchent toujours dans la page Sample.
 
 # Découper en tranches (chop)
 - « Découper la zone en » 2, 4, 8 ou 16 : tranches égales, placées sur ce pad et les suivants.
@@ -253,17 +266,18 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
     Chapter {
         title: "9. Table de mixage et inspecteur (son, égaliseur, filtre, effets)",
         body: "# La table de mixage (toutes les pistes d'un coup)
-La touche « TABLE DE MIXAGE », dans la barre du haut à droite de la molette de vélocité, ouvre un écran de console de studio (inspiré des grandes tables SSL) : une tranche verticale par piste du séquenceur, et la tranche MASTER à droite.
+La touche « TABLE DE MIXAGE », à gauche des pads sous la molette de vélocité, ouvre un écran de console de studio (inspiré des grandes tables SSL) : une tranche verticale par piste du séquenceur, et la tranche MASTER à droite.
 - De haut en bas, chaque tranche a : le numéro de piste, l'égaliseur (bouton EQ pour l'activer, puis 4 boutons de couleur : rouge = aigus, vert = hauts-médiums, bleu = bas-médiums, brun = graves, de −15 à +15 dB), les envois RÉVERB et DELAY, le panoramique PAN (G / D), les boutons M (mute) et S (solo), le long fader de volume avec son vu-mètre, et le nom du son.
 - Glisse un bouton ou un fader vers le haut pour monter (Maj = réglage fin), ou utilise la molette. Double-clic : retour à la valeur normale (0 dB, centre, égaliseur à plat).
 - Le vu-mètre de chaque piste s'allume en vert, jaune au-dessus de −6 dB et rouge au-dessus de 0 dB ; le trait qui reste en haut un instant est la crête.
-- Clique sur le nom d'une piste pour choisir ce pad (panneau du bas et inspecteur).
+- Clique sur le nom d'une piste pour choisir ce pad (page Sample et inspecteur).
+- « ◀ Séquenceur » ou Échap ramène le séquenceur et les pads.
 - Tranche MASTER : retours de la réverbération et du delay (leur réglage fin est dans l'inspecteur, section Effets › « Réverbération et delay »), fader de volume général et vu-mètre stéréo G / D. Si le son sature, la bande du bas affiche « SATURE ! » en rouge : baisse le master ou les pistes les plus fortes.
 - Les touches REC, STOP, PLAY et PAUSE sont aussi en haut de l'écran, et les pads au clavier marchent toujours.
 - « ◀ Séquenceur » ou la touche Échap ramène la grille.
 - Ce sont les mêmes réglages que dans l'inspecteur et que le petit bouton de volume de la grille : tout est gardé dans le projet, s'entend à l'export et s'annule avec Cmd+Z.
 
-# L'inspecteur (à droite, pour le pad sélectionné)
+# L'inspecteur (page Sample, à droite, pour le pad sélectionné)
 Il regroupe tous les réglages du pad choisi, en sections qu'un clic sur le titre ouvre ou ferme. Fermée, une section montre ses réglages en résumé (« Son · gain +6.0 dB · +0.0 dB · +0.0 dt »). En haut : le numéro et le nom du pad, la durée du son et celle de la zone jouée.
 
 # Section Son
@@ -370,7 +384,7 @@ Choisis une sortie MIDI : la séquence y est envoyée pendant la lecture, avec l
     },
     Chapter {
         title: "15. Séparer un morceau en stems",
-        body: "L'onglet « ✂ Stems » (en bas) sépare un morceau en 4 pistes : voix, batterie, basse et autres. Pratique pour récupérer un break de batterie, une ligne de basse ou une voix a cappella.
+        body: "L'onglet « ✂ Stems » (page Sample, touche SAMPLE) sépare un morceau en 4 pistes : voix, batterie, basse et autres. Pratique pour récupérer un break de batterie, une ligne de basse ou une voix a cappella.
 
 # Séparer
 - Clique sur « 📂 Choisir un morceau… » : WAV, AIFF, MP3, FLAC, OGG ou M4A.
@@ -408,7 +422,7 @@ Les 4 stems sont rangés dans Musique › MPC Sampler › Stems › « nom du mo
 - Cmd+Maj+Z ou Cmd+Y : rétablir
 - Cmd+S : enregistrer le projet
 - Cmd+F (aide ouverte) : rechercher dans l'aide
-- Échap : quitter le plein écran du panneau du bas ou la table de mixage
+- Échap : quitter la page Sample (plein écran) ou la table de mixage
 
 # Pads (clavier Mac français)
 - W X C V : pads 1 à 4
@@ -704,6 +718,16 @@ mod tests {
         assert!(search("barre du haut inspecteur")
             .iter()
             .any(|h| h.chapter == 1));
+    }
+
+    #[test]
+    fn pads_and_sample_page_are_documented() {
+        assert!(search("16 levels").iter().any(|h| h.chapter == 3));
+        assert!(search("full level").iter().any(|h| h.chapter == 3));
+        assert!(search("touche sample page").iter().any(|h| h.chapter == 1));
+        assert!(search("page sample sequenceur echap")
+            .iter()
+            .any(|h| h.chapter == 7));
     }
 
     #[test]
