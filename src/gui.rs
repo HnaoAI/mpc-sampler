@@ -392,7 +392,7 @@ pub struct App {
     /// Tempo détecté de la zone affichée : (pad, son, début, fin) → résultat, et facteur ×2 / ÷2
     /// choisi par l'utilisateur. Recalculé seulement quand la zone change.
     tempo: Option<(TempoKey, Option<TempoEstimate>, f32)>,
-    /// Onglet Stems : morceau choisi, séparation en cours, résultat.
+    /// Onglet Stems : son du pad séparé, séparation en cours, résultat.
     #[cfg(feature = "stems")]
     stems: stems_tab::StemsState,
 }
@@ -545,7 +545,7 @@ impl App {
             dragging_anchor: false,
             tempo: None,
             #[cfg(feature = "stems")]
-            stems: stems_tab::StemsState::from_env(),
+            stems: Default::default(),
             rec_inputs: Vec::new(),
             rec_input: 0,
             rec_threshold: 0.05,
@@ -1757,10 +1757,6 @@ impl App {
                     )
                     .truncate(),
                 );
-            }
-            #[cfg(feature = "stems")]
-            if self.tab == Tab::Stems {
-                ui.weak("Séparer un morceau en voix, batterie, basse et autres");
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 #[cfg(feature = "stems")]
