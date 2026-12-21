@@ -30,8 +30,8 @@ iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 cp -R examples/kit-acoustique "$APP/Contents/Resources/"
 cp examples/*.txt "$APP/Contents/Resources/"
 
-# Signature « ad hoc » (sans compte développeur Apple) : obligatoire pour lancer l'app sur Apple Silicon.
-codesign --force --deep --sign - "$APP"
+# Signature (certificat fixe si fourni, sinon ad hoc) : voir packaging/macos/signer.sh.
+packaging/macos/signer.sh "$APP"
 
 # .dmg avec un raccourci vers Applications
 STAGE=target/macos/dmg
