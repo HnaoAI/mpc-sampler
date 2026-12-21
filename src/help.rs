@@ -344,7 +344,7 @@ L'égaliseur (EQ) monte ou baisse certaines fréquences du son : plus de graves,
         body: "Onglet « 🎙 Enregistrer » (page Sample, touche SAMPLE) : le son enregistré va sur le pad sélectionné.
 @ onglet-enregistrer | L'onglet Enregistrer, dans la page Sample.
 
-- Entrée : choisis le micro, une carte son, ou « 🔊 Son du Mac » pour enregistrer ce que joue ton Mac (un morceau, une vidéo…). Cette dernière demande macOS 14.6 ou plus récent ; la première fois, macOS demande l'autorisation.
+- Entrée : choisis le micro, une carte son, ou « 🔊 Son du Mac » pour enregistrer ce que joue ton Mac (un morceau, une vidéo…). Cette dernière demande macOS 14.6 ou plus récent ; la première fois, macOS demande l'autorisation « Enregistrement de l'écran et de l'audio système ». Accepte-la une fois : elle est gardée, même après les mises à jour de l'app. Si tu l'as refusée, ou si macOS la redemande, ouvre Réglages Système › Confidentialité et sécurité › Enregistrement de l'écran et de l'audio système, et active MPC Sampler sous « Enregistrement audio du système uniquement » (retire l'ancienne ligne MPC Sampler avec « − » si elle y est deux fois), puis relance l'app.
 - « Démarrer au-dessus de » : l'enregistrement attend que le son dépasse ce niveau, pour ne pas garder de blanc au début. « tout de suite » démarre immédiatement.
 - « ● Enregistrer sur le pad n » démarre ; « ■ Arrêter » finit. Le son apparaît dans l'onglet Sample, prêt à être découpé.
 

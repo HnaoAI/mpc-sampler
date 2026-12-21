@@ -90,6 +90,11 @@ jobs:
       - name: Tests
         run: cargo test --release
       - name: Application et .dmg
+        env:
+          # Certificat fixe : macOS garde l'autorisation « son du Mac » après les mises à jour.
+          # Sans ces secrets, signature ad hoc (voir packaging/macos/creer-certificat.sh).
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
         run: packaging/macos/build-dmg.sh
       - name: Archive pour la mise à jour automatique
         run: ditto -c -k --keepParent "target/macos/MPC Sampler.app" target/macos/MPC-Sampler-mac.zip
