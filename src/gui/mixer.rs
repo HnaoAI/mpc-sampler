@@ -415,7 +415,7 @@ fn big_key(
     icon: impl FnOnce(&egui::Painter, Rect),
 ) -> egui::Response {
     let p = skin.palette();
-    let size = Vec2::new(skin::KEY_SIZE.x + 20.0, 87.0);
+    let size = Vec2::new(KEY_W, 87.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let painter = ui.painter_at(rect.expand(2.0));
     let pressed = resp.is_pointer_button_down_on();
@@ -453,6 +453,54 @@ fn big_key(
         p.text,
     );
     resp
+}
+
+/// Largeur des grandes touches à côté des pads (TABLE DE MIXAGE, SAMPLE, AUTOTUNE).
+pub(super) const KEY_W: f32 = skin::KEY_SIZE.x + 20.0;
+
+/// Touche « AUTOTUNE » : une courbe de voix qui ondule puis se pose en marches (notes justes).
+pub(super) fn autotune_key(ui: &mut egui::Ui, skin: Skin) -> egui::Response {
+    let accent = skin.palette().accent;
+    big_key(ui, skin, "AUTOTUNE", |painter, face| {
+        let (l, r) = (face.left() + 10.0, face.right() - 10.0);
+        let (t, b) = (face.top() + 12.0, face.bottom() - 12.0);
+        // Lignes des notes.
+        for k in 0..3 {
+            let y = b - k as f32 * (b - t) / 2.0;
+            painter.line_segment(
+                [Pos2::new(l, y), Pos2::new(r, y)],
+                Stroke::new(1.0, Color32::from_gray(80)),
+            );
+        }
+        // Première moitié : voix qui ondule ; seconde : marches calées sur les notes.
+        let mid = (l + r) / 2.0;
+        let n = 24;
+        let mut prev = None;
+        for i in 0..=n {
+            let x = l + (mid - l) * i as f32 / n as f32;
+            let y = (t + b) / 2.0 + 6.0 * (i as f32 * 0.8).sin();
+            let p = Pos2::new(x, y);
+            if let Some(q) = prev {
+                painter.line_segment([q, p], Stroke::new(1.5, Color32::from_gray(170)));
+            }
+            prev = Some(p);
+        }
+        let steps = [(t + b) / 2.0, t, b, (t + b) / 2.0];
+        let w = (r - mid) / steps.len() as f32;
+        for (k, y) in steps.iter().enumerate() {
+            let x0 = mid + k as f32 * w;
+            painter.line_segment(
+                [Pos2::new(x0, *y), Pos2::new(x0 + w, *y)],
+                Stroke::new(2.2, accent),
+            );
+            if k + 1 < steps.len() {
+                painter.line_segment(
+                    [Pos2::new(x0 + w, *y), Pos2::new(x0 + w, steps[k + 1])],
+                    Stroke::new(1.2, accent),
+                );
+            }
+        }
+    })
 }
 
 /// Touche « TABLE DE MIXAGE » : trois petits faders.

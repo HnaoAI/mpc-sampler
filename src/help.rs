@@ -54,6 +54,7 @@ Un kit de batterie acoustique est déjà chargé : chaque ligne du séquenceur e
 # Les deux autres écrans
 - La touche SAMPLE ouvre la page Sample sur toute la fenêtre : la forme d'onde en grand (chapitre 8), avec les onglets Sample, Enregistrer, Stems, Song et MIDI ; à gauche, des petits pads pour choisir le pad à éditer ; à droite, l'inspecteur avec tous les réglages du pad choisi (chapitre 9). « ◀ Séquenceur » ou Échap pour revenir. La barre du haut reste affichée.
 - La touche TABLE DE MIXAGE ouvre la console (chapitre 9). « ◀ Séquenceur » ou Échap pour revenir.
+- La touche AUTOTUNE, à droite des pads sous NOTE REPEAT, ouvre l'écran qui corrige la justesse d'une voix sur toute une piste (chapitre 9). « ◀ Séquenceur » ou Échap pour revenir.
 - Les bords des panneaux se glissent pour les élargir.
 
 # La bibliothèque (à gauche)
@@ -274,7 +275,7 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 - Pour caler une boucle sur le tempo du séquenceur, la découper aux temps et la faire rejouer par la séquence en un seul clic : « Caler et découper » (voir plus haut).",
     },
     Chapter {
-        title: "9. Table de mixage et inspecteur (son, égaliseur, filtre, effets)",
+        title: "9. Table de mixage, autotune et inspecteur (son, égaliseur, filtre, effets)",
         body: "# La table de mixage (toutes les pistes d'un coup)
 La touche « TABLE DE MIXAGE », à gauche des pads sous la molette de vélocité, ouvre un écran de console de studio (inspiré des grandes tables SSL) : une tranche verticale par piste du séquenceur, et la tranche MASTER à droite.
 @ table-de-mixage | La table de mixage : une tranche par piste et le MASTER.
@@ -287,6 +288,21 @@ La touche « TABLE DE MIXAGE », à gauche des pads sous la molette de vélocit�
 - Les touches REC, STOP, PLAY et PAUSE sont aussi en haut de l'écran, et les pads au clavier marchent toujours.
 - « ◀ Séquenceur » ou la touche Échap ramène la grille.
 - Ce sont les mêmes réglages que dans l'inspecteur et que le petit bouton de volume de la grille : tout est gardé dans le projet, s'entend à l'export et s'annule avec Cmd+Z.
+
+# L'écran Autotune (corriger la justesse d'une voix)
+La touche « AUTOTUNE », à droite des pads sous NOTE REPEAT, ouvre un écran à part, comme la table de mixage. Il corrige la justesse d'une voix chantée (ou d'un instrument qui joue une note à la fois) : chaque note est ramenée sur la note la plus proche de la gamme choisie. La durée ne change pas et le timbre de la voix est gardé.
+@ autotune | L'écran Autotune : les pistes à gauche, les réglages en haut, la courbe de hauteur.
+- À gauche, la liste des pistes : clique sur celle à corriger. C'est toute la piste qui est corrigée, du début à la fin du son (pas seulement entre DÉBUT et FIN).
+- Tonalité : la tonique (Do à Si) et la gamme (chromatique, majeur, mineur, mineur harmonique, pentatonique majeure ou mineure). En chromatique, chaque note va sur le demi-ton le plus proche : pratique quand on ne connaît pas la tonalité. Dans une gamme, les notes qui n'en font pas partie sont évitées.
+- « Trouver la tonalité » écoute la piste et règle la tonique et la gamme toute seule (majeur ou mineur). Vérifie à l'oreille : un morceau peut hésiter entre deux tonalités voisines (par exemple Do majeur et La mineur).
+- Vitesse : le temps que met une note à rejoindre la bonne hauteur. 0 ms = tout de suite : c'est l'effet robot, les notes sautent d'une marche à l'autre. De 50 à 200 ms, la correction est discrète : le vibrato et les glissés restent.
+- Force : la part de la correction, de 0 % (rien) à 100 % (note juste).
+- La courbe montre la hauteur chantée (points gris) et la hauteur après autotune (trait de couleur), sur les lignes des notes ; les notes de la gamme sont marquées et nommées. Elle change dès que tu touches un réglage : tu vois le résultat avant d'appliquer.
+- « Justesse » donne l'écart moyen avec les notes justes, en cents (100 cents = un demi-ton).
+- « ♪ Appliquer à toute la piste » corrige le son. « ▶ Écouter » et « ■ Stop » pour l'entendre. Rappuyer corrige encore ; Cmd+Z revient au son d'avant.
+- Seule cette piste change : les autres tranches du même son gardent l'original, et le projet garde une copie du son corrigé.
+- « ◀ Séquenceur » ou Échap ramène la grille.
+> L'autotune a besoin d'une seule note à la fois. Sur un morceau entier, isole d'abord la voix avec « ✂ Stems » (chapitre 15), puis corrige la piste de la voix.
 
 # L'inspecteur (page Sample, à droite, pour le pad sélectionné)
 Il regroupe tous les réglages du pad choisi, en sections qu'un clic sur le titre ouvre ou ferme. De haut en bas : Son, Tempo du son, Enveloppe (ouvertes au départ), puis Égaliseur, Filtre et Effets (repliées au départ : clique sur leur titre pour les ouvrir). Fermée, une section montre ses réglages en résumé (« Son · gain +6.0 dB · +0.0 dB · +0.0 dt »). En haut : le numéro et le nom du pad, la durée du son et celle de la zone jouée.
@@ -468,6 +484,7 @@ pub const CAPTURES: &[(&str, &[u8])] = &[
         include_bytes!("../assets/aide/page-sample.png"),
     ),
     ("egaliseur", include_bytes!("../assets/aide/egaliseur.png")),
+    ("autotune", include_bytes!("../assets/aide/autotune.png")),
     (
         "table-de-mixage",
         include_bytes!("../assets/aide/table-de-mixage.png"),

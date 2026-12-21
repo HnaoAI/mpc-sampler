@@ -1,7 +1,7 @@
 //! Les 16 pads de la MPC, en 4 × 4 sous le séquenceur, disposés comme sur la machine : pad 1
 //! en bas à gauche, pad 16 en haut à droite (mêmes rangées que le clavier : WXCV, QSDF, AZER,
 //! 1234). À gauche, la molette de vélocité et les touches TABLE DE MIXAGE et SAMPLE ; à droite,
-//! FULL LEVEL, 16 LEVELS et NOTE REPEAT.
+//! FULL LEVEL, 16 LEVELS, NOTE REPEAT et la touche AUTOTUNE.
 //!
 //! Dans la page Sample, une version réduite des pads sert seulement à choisir le pad à éditer.
 
@@ -66,6 +66,7 @@ impl App {
         if clicked {
             self.mixer_open = true;
             self.sample_open = false;
+            self.autotune_open = false;
         }
     }
 
@@ -76,6 +77,7 @@ impl App {
         if clicked {
             self.sample_open = true;
             self.mixer_open = false;
+            self.autotune_open = false;
         }
     }
 
@@ -115,6 +117,19 @@ impl App {
             repeat = !repeat;
             self.set_note_repeat(repeat);
         }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.add_space((w - mixer::KEY_W) / 2.0);
+            if mixer::autotune_key(ui, self.skin)
+                .on_hover_text(
+                    "Autotune : corrige la justesse d'une voix sur toute une piste, vers les \
+                     notes d'une gamme",
+                )
+                .clicked()
+            {
+                self.open_autotune();
+            }
+        });
         ui.add_space(6.0);
         let hint = match self.sixteen_levels {
             Some(src) => format!(

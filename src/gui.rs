@@ -308,6 +308,10 @@ pub struct App {
     pad_lit: [Option<Instant>; NUM_PADS],
     /// Écran « Table de mixage » affiché à la place du séquenceur et des pads.
     mixer_open: bool,
+    /// Écran Autotune (touche AUTOTUNE, à droite des pads).
+    autotune_open: bool,
+    /// Analyse de hauteur de la piste montrée dans l'écran Autotune.
+    autotune_cache: autotune_ui::AutotuneCache,
     /// Crêtes envoyées par le moteur, et leur affichage (vu-mètres de la table de mixage).
     meters: Arc<[AtomicU32; engine::METERS]>,
     meter_state: mixer::Meters,
@@ -324,6 +328,8 @@ pub struct App {
     beat_grid: bool,
     /// Méthode d'étirement choisie dans « Tempo du son ».
     stretch_method: stretch::Methode,
+    /// Réglages de la section « Autotune » de l'inspecteur.
+    autotune: crate::autotune::Reglages,
     /// Bibliothèque de sons, kits et projets (panneau de gauche).
     library: library::Library,
     /// Premier coup de la zone, mémorisé pour la grille des temps (comme `first_hit`).
@@ -408,6 +414,7 @@ fn zone_in_source(start: usize, end: usize, full_len: usize, src_len: usize) -> 
     (a.min(b), b)
 }
 
+mod autotune_ui;
 mod eq_tab;
 mod inspector;
 mod library;
@@ -526,6 +533,8 @@ impl App {
             sixteen_levels: None,
             pad_lit: [None; NUM_PADS],
             mixer_open: false,
+            autotune_open: false,
+            autotune_cache: None,
             meters,
             meter_state: Default::default(),
             mixer_wheel_acc: 0.0,
@@ -536,6 +545,7 @@ impl App {
             first_hit: None,
             beat_grid: prefs.beat_grid,
             stretch_method: prefs.stretch_method,
+            autotune: Default::default(),
             library: library::Library::new(
                 prefs.library_open,
                 prefs.library_dir.clone(),
@@ -4625,11 +4635,13 @@ impl eframe::App for App {
         self.update_window(&ctx);
         self.help_window(&ctx);
         // Échap quitte le plein écran, sauf si un champ de texte a la main (il s'en sert).
-        if (self.sample_open || self.mixer_open)
+        if (self.sample_open || self.mixer_open || self.autotune_open)
             && !ctx.egui_wants_keyboard_input()
             && ctx.input(|i| i.key_pressed(egui::Key::Escape))
         {
-            if self.mixer_open {
+            if self.autotune_open {
+                self.autotune_open = false;
+            } else if self.mixer_open {
                 self.mixer_open = false;
             } else {
                 self.sample_open = false;
@@ -4643,6 +4655,11 @@ impl eframe::App for App {
                     .id_salt("mixer-scroll")
                     .auto_shrink([false, false])
                     .show(ui, |ui| self.mixer_ui(ui));
+            });
+        } else if self.autotune_open {
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.add_space(4.0);
+                self.autotune_screen_ui(ui);
             });
         } else {
             egui::Panel::top("topbar")
@@ -5306,6 +5323,64 @@ mod tests {
         app.reverse_zone(0);
         app.restore(before);
         assert_eq!(app.pads[0].source.as_ref().unwrap().0, ramp);
+    }
+
+    #[test]
+    fn autotune_track_corrects_the_whole_sound_of_this_track() {
+        let _audio = audio_lock();
+        let mut app = App::new(None, egui::Context::default()).unwrap();
+        for i in 0..NUM_PADS {
+            app.clear_pad(i);
+        }
+        // « Voix » à 230 Hz (entre La et La#) pendant 1 s.
+        let sr = 44_100usize;
+        let mut phase = 0.0f32;
+        let voice: Vec<f32> = (0..sr)
+            .map(|_| {
+                phase = (phase + 230.0 / sr as f32).fract();
+                0.3 * (2.0 * phase - 1.0)
+            })
+            .collect();
+        app.set_source(0, "voix".into(), voice.clone(), sr as u32);
+        app.selected = 0;
+        let len = app.pads[0].end;
+        app.chop(vec![0, len / 2]);
+        let (start, end) = (app.pads[0].start, app.pads[0].end);
+        app.autotune = crate::autotune::Reglages {
+            vitesse_ms: 0.0,
+            ..Default::default()
+        };
+        let before = app.snapshot();
+        app.autotune_track(0);
+        let src = app.pads[0].source.as_ref().unwrap().0.clone();
+        assert_eq!(src.len(), sr);
+        // Tout le son de la piste est corrigé, au-delà de sa zone DÉBUT–FIN.
+        let chromatic = crate::autotune::Gamme::Chromatique;
+        for part in [
+            &src[2_000..sr / 2 - 2_000],
+            &src[sr / 2 + 2_000..sr - 2_000],
+        ] {
+            let an = crate::autotune::analyser(part, sr as u32);
+            let cents = crate::autotune::ecart_moyen_cents(&an, 0, chromatic);
+            assert!(cents.unwrap() < 5.0, "{cents:?}");
+        }
+        // Marqueurs inchangés ; l'autre piste du même son garde l'original.
+        assert_eq!((app.pads[0].start, app.pads[0].end), (start, end));
+        assert!(app.pads[0].path.is_none());
+        assert_eq!(app.pads[1].source.as_ref().unwrap().0, voice);
+        assert!(app.status.contains("toute la piste 1"), "{}", app.status);
+        app.restore(before);
+        assert_eq!(app.pads[0].source.as_ref().unwrap().0, voice);
+    }
+
+    #[test]
+    fn autotune_screen_closes_the_other_screens() {
+        let _audio = audio_lock();
+        let mut app = App::new(None, egui::Context::default()).unwrap();
+        app.mixer_open = true;
+        app.sample_open = true;
+        app.open_autotune();
+        assert!(app.autotune_open && !app.mixer_open && !app.sample_open);
     }
 
     /// Aller-retour complet d'un projet. Demande une sortie audio : `cargo test -- --ignored`.
