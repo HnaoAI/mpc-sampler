@@ -13,7 +13,7 @@ use mpc_sampler::machine::Machine;
 use mpc_sampler::sample::{self, Sample};
 use mpc_sampler::sequencer::{Pattern, NUM_PADS};
 use mpc_sampler::synth;
-use mpc_sampler::{stretch, tempo};
+use mpc_sampler::{autotune, stretch, tempo};
 
 #[derive(Parser)]
 #[command(
@@ -71,6 +71,23 @@ enum Cmd {
         /// attaques et le grain d'origine sont gardés.
         #[arg(long)]
         fluide: bool,
+    },
+    /// Corrige la justesse d'une voix (autotune) et l'écrit en WAV.
+    Autotune {
+        input: PathBuf,
+        output: PathBuf,
+        /// Tonique : do, do#, ré (ou re), …, si. Absente : devinée d'après la voix.
+        #[arg(long)]
+        tonalite: Option<String>,
+        /// chromatique, majeur, mineur, mineur-harmonique, penta-majeure, penta-mineure.
+        #[arg(long)]
+        gamme: Option<String>,
+        /// Temps de réponse (ms) : 0 = effet robot.
+        #[arg(long, default_value_t = 20.0)]
+        vitesse: f32,
+        /// Part de la correction, de 0 à 100 %.
+        #[arg(long, default_value_t = 100.0)]
+        force: f32,
     },
     /// Sépare un morceau en 4 stems (voix, batterie, basse, autres) avec HT-Demucs.
     /// Le modèle (~200 Mo) est téléchargé au premier usage.
@@ -252,6 +269,65 @@ fn main() -> Result<()> {
                 output.display(),
                 methode.label(),
                 stretch::quality(ratio, methode),
+                t0.elapsed().as_secs_f32()
+            );
+        }
+        Cmd::Autotune {
+            input,
+            output,
+            tonalite,
+            gamme,
+            vitesse,
+            force,
+        } => {
+            let (mono, sr) = sample::read_audio_mono(&input)?;
+            let t0 = std::time::Instant::now();
+            let an = autotune::analyser(&mono, sr);
+            let gamme = match gamme.as_deref() {
+                None => None,
+                Some(g) => Some(
+                    autotune::Gamme::ALL
+                        .into_iter()
+                        .find(|x| x.label().replace(' ', "-").replace("pentatonique", "penta") == g)
+                        .ok_or_else(|| anyhow::anyhow!("gamme inconnue : {g}"))?,
+                ),
+            };
+            let tonique = match tonalite.as_deref() {
+                None => None,
+                Some(t) => {
+                    let t = t.to_lowercase().replace("re", "ré");
+                    Some(
+                        autotune::NOTES
+                            .iter()
+                            .position(|n| n.to_lowercase() == t)
+                            .ok_or_else(|| anyhow::anyhow!("tonalité inconnue : {t}"))?
+                            as u8,
+                    )
+                }
+            };
+            let (tonique, gamme) = match (tonique, gamme) {
+                (Some(t), Some(g)) => (t, g),
+                (t, g) => match autotune::detecter_tonalite(&an) {
+                    Some((dt, dg)) => (t.unwrap_or(dt), g.unwrap_or(dg)),
+                    None => (t.unwrap_or(0), g.unwrap_or(autotune::Gamme::Chromatique)),
+                },
+            };
+            let reg = autotune::Reglages {
+                tonique,
+                gamme,
+                vitesse_ms: vitesse,
+                force: force / 100.0,
+            };
+            let avant = autotune::ecart_moyen_cents(&an, tonique, gamme);
+            let out = autotune::corriger_avec(&mono, &an, &reg);
+            let apres = autotune::ecart_moyen_cents(&autotune::analyser(&out, sr), tonique, gamme);
+            sample::write_wav_mono(&output, &out, sr)?;
+            println!(
+                "Écrit {} : {}, vitesse {vitesse:.0} ms, force {force:.0} %, écart moyen {} → {} cents ({:.2} s de calcul)",
+                output.display(),
+                reg.tonalite_label(),
+                avant.map_or("?".into(), |v| format!("{v:.0}")),
+                apres.map_or("?".into(), |v| format!("{v:.0}")),
                 t0.elapsed().as_secs_f32()
             );
         }

@@ -324,6 +324,8 @@ pub struct App {
     beat_grid: bool,
     /// Méthode d'étirement choisie dans « Tempo du son ».
     stretch_method: stretch::Methode,
+    /// Réglages de la section « Autotune » de l'inspecteur.
+    autotune: crate::autotune::Reglages,
     /// Bibliothèque de sons, kits et projets (panneau de gauche).
     library: library::Library,
     /// Premier coup de la zone, mémorisé pour la grille des temps (comme `first_hit`).
@@ -408,6 +410,7 @@ fn zone_in_source(start: usize, end: usize, full_len: usize, src_len: usize) -> 
     (a.min(b), b)
 }
 
+mod autotune_ui;
 mod eq_tab;
 mod inspector;
 mod library;
@@ -536,6 +539,7 @@ impl App {
             first_hit: None,
             beat_grid: prefs.beat_grid,
             stretch_method: prefs.stretch_method,
+            autotune: Default::default(),
             library: library::Library::new(
                 prefs.library_open,
                 prefs.library_dir.clone(),
@@ -5306,6 +5310,49 @@ mod tests {
         app.reverse_zone(0);
         app.restore(before);
         assert_eq!(app.pads[0].source.as_ref().unwrap().0, ramp);
+    }
+
+    #[test]
+    fn autotune_zone_corrects_only_the_zone_of_this_pad() {
+        let _audio = audio_lock();
+        let mut app = App::new(None, egui::Context::default()).unwrap();
+        for i in 0..NUM_PADS {
+            app.clear_pad(i);
+        }
+        // « Voix » à 230 Hz (entre La et La#) pendant 1 s.
+        let sr = 44_100usize;
+        let mut phase = 0.0f32;
+        let voice: Vec<f32> = (0..sr)
+            .map(|_| {
+                phase = (phase + 230.0 / sr as f32).fract();
+                0.3 * (2.0 * phase - 1.0)
+            })
+            .collect();
+        app.set_source(0, "voix".into(), voice.clone(), sr as u32);
+        app.selected = 0;
+        let len = app.pads[0].end;
+        app.chop(vec![0, len / 2]);
+        let (start, end) = (app.pads[0].start, app.pads[0].end);
+        app.autotune = crate::autotune::Reglages {
+            vitesse_ms: 0.0,
+            ..Default::default()
+        };
+        let before = app.snapshot();
+        app.autotune_zone(0);
+        let src = app.pads[0].source.as_ref().unwrap().0.clone();
+        assert_eq!(src.len(), sr);
+        // La zone a changé, la suite du son non ; marqueurs et tranche sœur intacts.
+        assert_ne!(src[..sr / 2], voice[..sr / 2]);
+        assert_eq!(src[sr / 2..], voice[sr / 2..]);
+        assert_eq!((app.pads[0].start, app.pads[0].end), (start, end));
+        assert!(app.pads[0].path.is_none());
+        assert_eq!(app.pads[1].source.as_ref().unwrap().0, voice);
+        let an = crate::autotune::analyser(&src[2_000..sr / 2 - 2_000], sr as u32);
+        let cents = crate::autotune::ecart_moyen_cents(&an, 0, crate::autotune::Gamme::Chromatique);
+        assert!(cents.unwrap() < 5.0, "{cents:?}");
+        assert!(app.status.contains("Autotune"), "{}", app.status);
+        app.restore(before);
+        assert_eq!(app.pads[0].source.as_ref().unwrap().0, voice);
     }
 
     /// Aller-retour complet d'un projet. Demande une sortie audio : `cargo test -- --ignored`.
