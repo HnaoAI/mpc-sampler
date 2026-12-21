@@ -124,7 +124,7 @@ pub struct Analyse {
     pub niveau: Vec<f32>,
 }
 
-fn midi_de(f: f32) -> f32 {
+pub fn midi_de(f: f32) -> f32 {
     69.0 + 12.0 * (f / 440.0).log2()
 }
 
@@ -303,6 +303,10 @@ fn nettoyer(f0: &mut [Option<f32>]) {
 }
 
 /// Correction (en demi-tons) à appliquer à chaque trame.
+///
+/// La « vitesse » lisse la hauteur chantée pour trouver le centre de la note : à 0 ms, chaque
+/// instant est ramené pile sur la note (effet robot, vibrato effacé) ; plus lent, seul le
+/// centre de la note est corrigé et le vibrato, plus rapide, reste autour de la note juste.
 fn corrections(an: &Analyse, r: &Reglages) -> Vec<f32> {
     let pas_s = an.pas as f32 / an.sr as f32;
     let alpha = if r.vitesse_ms <= 0.5 {
@@ -312,34 +316,46 @@ fn corrections(an: &Analyse, r: &Reglages) -> Vec<f32> {
     };
     let force = r.force.clamp(0.0, 1.0);
     let mut out = Vec::with_capacity(an.f0.len());
-    let mut c = 0.0f32;
+    // Centre de la note (hauteur chantée lissée) et note visée.
+    let mut centre: Option<f32> = None;
     let mut cible: Option<f32> = None;
     for f in &an.f0 {
         match f {
             Some(f) => {
                 let m = midi_de(*f);
-                let proche = note_proche(m, r.tonique, r.gamme);
-                // Petite hystérésis : une note tenue qui oscille entre deux notes ne saute pas
-                // de l'une à l'autre à chaque vibrato.
+                let c = match centre {
+                    Some(c) => c + alpha * (m - c),
+                    None => m,
+                };
+                centre = Some(c);
+                let proche = note_proche(c, r.tonique, r.gamme);
+                // Petite hystérésis : une note tenue qui hésite entre deux notes ne saute pas
+                // de l'une à l'autre.
                 let t = match cible {
-                    Some(t) if (m - t).abs() <= (m - proche).abs() + 0.3 => t,
+                    Some(t) if (c - t).abs() <= (c - proche).abs() + 0.3 => t,
                     _ => proche,
                 };
-                if cible.is_none() {
-                    c = 0.0;
-                }
                 cible = Some(t);
-                c += alpha * ((t - m) * force - c);
-                out.push(c);
+                out.push((t - c) * force);
             }
             None => {
+                centre = None;
                 cible = None;
-                c = 0.0;
                 out.push(0.0);
             }
         }
     }
     out
+}
+
+/// Hauteur de chaque trame (numéro MIDI avec décimales), avant et après correction, pour
+/// l'affichage : `None` quand la trame n'a pas de hauteur nette.
+pub fn courbe(an: &Analyse, r: &Reglages) -> Vec<Option<(f32, f32)>> {
+    an.f0
+        .iter()
+        .zip(corrections(an, r))
+        .map(|(f, c)| f.map(|f| (midi_de(f), midi_de(f) + c)))
+        .collect()
 }
 
 /// Valeur de la trame à l'instant `t` (échantillons), interpolée entre deux trames.

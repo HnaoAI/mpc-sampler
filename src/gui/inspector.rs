@@ -1,6 +1,6 @@
 //! Disposition « Studio » : une seule barre en haut (LCD, transport, tempo, swing,
 //! machine, menu Fichier, Aide) et, à droite, l'inspecteur du pad choisi : ses réglages rangés
-//! en sections repliables (Son, Tempo du son, Autotune, Enveloppe, Égaliseur, Filtre, Effets).
+//! en sections repliables (Son, Tempo du son, Enveloppe, Égaliseur, Filtre, Effets).
 
 use eframe::egui::{self, Color32, CornerRadius};
 
@@ -424,12 +424,6 @@ impl App {
                         .id_salt("insp-tempo")
                         .default_open(true)
                         .show(ui, |ui| self.tempo_ui(ui, &full));
-
-                    let summary = self.autotune_summary();
-                    egui::CollapsingHeader::new(section_title(ui, "Autotune", &summary))
-                        .id_salt("insp-autotune")
-                        .default_open(false)
-                        .show(ui, |ui| self.autotune_ui(ui));
                 }
 
                 let p = self.pads[pad].params;
