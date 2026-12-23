@@ -53,7 +53,7 @@ impl Recording {
                 .default_output_config()
                 .context("configuration de la sortie audio")?;
             return Self::open(&device, supported, threshold).context(
-                "capture du son du Mac impossible (macOS 14.6 ou plus, et MPC Sampler autorisé dans Réglages Système › Confidentialité et sécurité › Enregistrement de l'écran et de l'audio système › Enregistrement audio du système uniquement)",
+                "capture du son du Mac impossible (macOS 14.6 ou plus, et autorisation « Enregistrement audio du système » dans Réglages › Confidentialité)",
             );
         }
         let device = match name {
