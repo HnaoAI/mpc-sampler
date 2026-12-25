@@ -1,9 +1,12 @@
-//! Entrée MIDI : chaque contrôleur branché joue les pads (notes 36 à 51 = pads 1 à 16).
+//! Entrée MIDI : chaque contrôleur branché joue les pads (notes 36 à 51 = pads 1 à 16), ou un
+//! seul son à toutes les hauteurs quand 16 HAUTEURS est allumé ([`PitchKeys`]).
 //!
 //! Les notes vont directement au moteur audio (latence minimale) et sont aussi signalées
 //! à l'interface, pour l'enregistrement dans la grille.
 
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
+use std::sync::Arc;
 
 use midir::{Ignore, MidiInput, MidiInputConnection};
 
@@ -17,6 +20,48 @@ pub const FIRST_NOTE: u8 = 36;
 pub fn note_to_pad(note: u8) -> Option<usize> {
     let pad = note.checked_sub(FIRST_NOTE)? as usize;
     (pad < NUM_PADS).then_some(pad)
+}
+
+/// Écart le plus grand, en demi-tons, d'une note jouée au clavier MIDI en mode 16 HAUTEURS.
+pub const MAX_PITCH: i32 = 36;
+
+/// Mode 16 HAUTEURS partagé avec les fils MIDI : le pad joué à toutes les hauteurs et la hauteur
+/// (demi-tons) de la note [`FIRST_NOTE`]. 0 = éteint, sinon pad + 1 et hauteur décalée de 128.
+#[derive(Default)]
+pub struct PitchKeys(AtomicU32);
+
+impl PitchKeys {
+    pub fn set(&self, mode: Option<(usize, i8)>) {
+        let v = mode.map_or(0, |(pad, base)| {
+            (pad as u32 + 1) | ((base as i32 + 128) as u32) << 8
+        });
+        self.0.store(v, Ordering::Relaxed);
+    }
+
+    fn get(&self) -> Option<(usize, i32)> {
+        let v = self.0.load(Ordering::Relaxed);
+        (v != 0).then(|| ((v & 0xFF) as usize - 1, (v >> 8) as i32 - 128))
+    }
+
+    /// Pad et hauteur joués par une note MIDI (`None` : la note ne joue rien).
+    pub fn target(&self, note: u8) -> Option<(usize, i8)> {
+        match self.get() {
+            Some((pad, base)) => {
+                let pitch = base + note as i32 - FIRST_NOTE as i32;
+                (pitch.abs() <= MAX_PITCH).then_some((pad, pitch as i8))
+            }
+            None => note_to_pad(note).map(|pad| (pad, 0)),
+        }
+    }
+}
+
+/// Une note jouée au contrôleur, signalée à l'interface.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MidiHit {
+    pub note: u8,
+    pub pad: usize,
+    pub velocity: u8,
+    pub pitch: i8,
 }
 
 /// Les connexions ouvertes ; elles se ferment quand on les lâche.
@@ -33,12 +78,13 @@ pub fn port_count() -> usize {
 }
 
 /// Se connecte à toutes les entrées MIDI. `controllers` doit en contenir une par port.
-/// `notify` reçoit (pad, vélocité) pour chaque note jouée, et (pad, 0) quand elle est relâchée ;
-/// `wake` réveille l'interface. Si `repeat` est vrai, une note tenue lance le Note Repeat.
+/// `notify` reçoit chaque note jouée ; `wake` réveille l'interface. Si `repeat` est vrai, une note
+/// tenue lance le Note Repeat. `keys` dit si les notes jouent les pads ou les hauteurs d'un son.
 pub fn connect_all(
     controllers: Vec<Controller>,
-    notify: Sender<(usize, u8)>,
-    repeat: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    notify: Sender<MidiHit>,
+    repeat: Arc<AtomicBool>,
+    keys: Arc<PitchKeys>,
     wake: impl Fn() + Send + Clone + 'static,
 ) -> MidiInputs {
     let mut conns = Vec::new();
@@ -59,6 +105,7 @@ pub fn connect_all(
         let notify = notify.clone();
         let wake = wake.clone();
         let repeat = repeat.clone();
+        let keys = keys.clone();
         let conn = input.connect(
             port,
             "mpc-sampler-in",
@@ -66,14 +113,37 @@ pub fn connect_all(
                 if let [status, note, vel] = *msg {
                     let on = status & 0xF0 == 0x90 && vel > 0;
                     let off = status & 0xF0 == 0x80 || (status & 0xF0 == 0x90 && vel == 0);
-                    if let Some(pad) = note_to_pad(note).filter(|_| on || off) {
-                        let velocity = if on { vel } else { 0 };
-                        if repeat.load(std::sync::atomic::Ordering::Relaxed) {
-                            ctrl.send(Command::NoteRepeat { pad, velocity });
-                        } else if on {
-                            ctrl.send(Command::Trigger { pad, velocity });
-                        }
-                        let _ = notify.send((pad, velocity));
+                    let repeating = repeat.load(Ordering::Relaxed);
+                    if off && repeating {
+                        // L'arrêt vise la touche, même si le mode a changé pendant qu'elle était tenue.
+                        ctrl.send(Command::NoteRepeat {
+                            slot: note as usize,
+                            pad: 0,
+                            velocity: 0,
+                            pitch: 0,
+                        });
+                    }
+                    if let Some((pad, pitch)) = keys.target(note).filter(|_| on) {
+                        ctrl.send(if repeating {
+                            Command::NoteRepeat {
+                                slot: note as usize,
+                                pad,
+                                velocity: vel,
+                                pitch,
+                            }
+                        } else {
+                            Command::Trigger {
+                                pad,
+                                velocity: vel,
+                                pitch,
+                            }
+                        });
+                        let _ = notify.send(MidiHit {
+                            note,
+                            pad,
+                            velocity: vel,
+                            pitch,
+                        });
                         wake();
                     }
                 }
@@ -181,5 +251,22 @@ mod tests {
         assert_eq!(note_to_pad(51), Some(15));
         assert_eq!(note_to_pad(35), None);
         assert_eq!(note_to_pad(52), None);
+    }
+
+    #[test]
+    fn a_midi_keyboard_plays_one_pad_at_every_pitch() {
+        let keys = PitchKeys::default();
+        assert_eq!(keys.target(38), Some((2, 0)));
+        assert_eq!(keys.target(60), None);
+        // Pad 16, une octave plus bas : la note 48 est la hauteur d'origine.
+        keys.set(Some((15, -12)));
+        assert_eq!(keys.target(36), Some((15, -12)));
+        assert_eq!(keys.target(48), Some((15, 0)));
+        assert_eq!(keys.target(60), Some((15, 12)));
+        assert_eq!(keys.target(12), Some((15, -36)));
+        assert_eq!(keys.target(11), None);
+        assert_eq!(keys.target(127), None);
+        keys.set(None);
+        assert_eq!(keys.target(36), Some((0, 0)));
     }
 }

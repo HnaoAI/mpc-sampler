@@ -110,15 +110,32 @@ impl Default for FxParams {
     }
 }
 
+/// Touches qui peuvent tenir un Note Repeat : les 128 notes MIDI, puis les 16 pads de l'écran.
+pub const REPEAT_SLOTS: usize = MIDI_SLOTS + NUM_PADS;
+/// Premier emplacement des pads de l'écran (les notes MIDI occupent 0 à 127).
+pub const MIDI_SLOTS: usize = 128;
+/// Coups enregistrés d'avance qu'on peut retenir en même temps (accords compris).
+const MAX_SKIPS: usize = 64;
+
+/// Un Note Repeat tenu (vélocité 0 = aucun).
+#[derive(Clone, Copy, Default)]
+struct Repeat {
+    pad: usize,
+    velocity: u8,
+    pitch: i8,
+}
+
 pub enum Command {
     SetPadParams {
         pad: usize,
         params: PadParams,
     },
     SetFx(FxParams),
+    /// `pitch` : hauteur du coup en demi-tons, ajoutée à l'accord du pad.
     Trigger {
         pad: usize,
         velocity: u8,
+        pitch: i8,
     },
     SetSample {
         pad: usize,
@@ -127,17 +144,24 @@ pub enum Command {
     SetPattern(Box<Pattern>),
     /// Séquences à enchaîner (mode Song) ; une seule = boucle simple.
     SetArrangement(Box<Vec<Sequence>>),
-    /// Note Repeat : vélocité > 0 = le pad se répète, 0 = arrêt.
+    /// Note Repeat : vélocité > 0 = le pad se répète, 0 = arrêt. `slot` désigne la touche tenue
+    /// (voir [`REPEAT_SLOTS`]) : plusieurs touches peuvent répéter le même pad à des hauteurs
+    /// différentes.
     NoteRepeat {
+        slot: usize,
         pad: usize,
         velocity: u8,
+        pitch: i8,
     },
+    /// Arrête tous les Note Repeat en cours.
+    StopRepeats,
     /// Intervalle du Note Repeat en ticks (ex. 24 = double-croche).
     SetRepeatRate(u32),
-    /// Ne pas rejouer la note (pad, tick) au prochain passage : elle vient d'être jouée en direct.
+    /// Ne pas rejouer la note (pad, tick, hauteur) au prochain passage : elle vient d'être jouée en direct.
     SkipOnce {
         pad: usize,
         tick: u32,
+        pitch: i8,
     },
     /// Coupe (ou rétablit) une piste : le séquenceur ne joue plus ses notes.
     SetMute {
@@ -175,6 +199,7 @@ impl Controller {
 pub struct RepeatHit {
     pub pad: usize,
     pub velocity: u8,
+    pub pitch: i8,
     pub tick: u32,
     pub section: u32,
 }
@@ -187,6 +212,8 @@ struct Voice {
     frac: f64,
     /// Pas de lecture : 1 = hauteur d'origine, 2 = une octave plus haut.
     step: f64,
+    /// Hauteur du coup en demi-tons, ajoutée à l'accord du pad.
+    pitch: i8,
     gain: f32,
     age: u64,
     /// Images de sortie déjà jouées (pour le fondu d'entrée).
@@ -261,6 +288,11 @@ pub fn speed_ratio(params: &PadParams) -> f64 {
     tune_ratio(params.tune) * pitch_ratio(params.pitch_pct)
 }
 
+/// Rapport de vitesse d'un coup joué `pitch` demi-tons au-dessus de l'accord du pad.
+pub fn note_ratio(pitch: i8) -> f64 {
+    2f64.powf(pitch as f64 / 12.0)
+}
+
 pub struct Engine {
     sample_rate: u32,
     rx: Vec<rtrb::Consumer<Command>>,
@@ -275,10 +307,11 @@ pub struct Engine {
     /// Position de lecture de chaque pad (index d'échantillon + 1 ; 0 = silencieux),
     /// pour la tête de lecture de la forme d'onde.
     pad_pos: Arc<[AtomicU32; NUM_PADS]>,
-    repeat_pads: [u8; NUM_PADS],
+    repeats: [Repeat; REPEAT_SLOTS],
     repeat_rate: u32,
-    /// Note tout juste enregistrée (pad, tick) déjà entendue en direct : à ne pas rejouer dans ce tour.
-    skip_once: [Option<u32>; NUM_PADS],
+    /// Notes tout juste enregistrées (pad, tick, hauteur) déjà entendues en direct : à ne pas
+    /// rejouer dans ce tour.
+    skip_once: Vec<(usize, u32, i8)>,
     /// Pistes coupées : leurs notes de séquence sont ignorées (le jeu en direct reste audible).
     muted: [bool; NUM_PADS],
     free_tick: u32,
@@ -323,9 +356,9 @@ impl Engine {
             next_event: 0,
             section_pos: Arc::new(AtomicU32::new(0)),
             pad_pos: Arc::new(std::array::from_fn(|_| AtomicU32::new(0))),
-            repeat_pads: [0; NUM_PADS],
+            repeats: [Repeat::default(); REPEAT_SLOTS],
             repeat_rate: 24,
-            skip_once: [None; NUM_PADS],
+            skip_once: Vec::with_capacity(MAX_SKIPS),
             muted: [false; NUM_PADS],
             free_tick: 0,
             midi_tx: None,
@@ -444,7 +477,7 @@ impl Engine {
             // Comme sur une platine, la vitesse change pendant que le son tourne.
             let step = speed_ratio(&params);
             for v in self.voices.iter_mut().filter(|v| v.pad == pad) {
-                v.step = step;
+                v.step = step * note_ratio(v.pitch);
             }
         }
     }
@@ -527,15 +560,20 @@ impl Engine {
         self.tick_frac = 0.0;
         self.tick_pending = true;
         self.next_event = 0;
-        self.skip_once = [None; NUM_PADS];
+        self.skip_once.clear();
     }
 
     pub fn is_playing(&self) -> bool {
         self.playing
     }
 
-    /// Déclenche un pad (vélocité 1..=127).
+    /// Déclenche un pad (vélocité 1..=127) à sa hauteur.
     pub fn trigger(&mut self, pad: usize, velocity: u8) {
+        self.trigger_pitched(pad, velocity, 0);
+    }
+
+    /// Déclenche un pad `pitch` demi-tons au-dessus (ou au-dessous) de son accord.
+    pub fn trigger_pitched(&mut self, pad: usize, velocity: u8, pitch: i8) {
         if pad < NUM_PADS {
             if let Some(tx) = self.midi_tx.as_mut() {
                 let _ = tx.push((pad, velocity));
@@ -550,7 +588,8 @@ impl Engine {
             pad,
             pos: sample.start,
             frac: 0.0,
-            step: self.pad_params.get(pad).map_or(1.0, speed_ratio),
+            step: self.pad_params.get(pad).map_or(1.0, speed_ratio) * note_ratio(pitch),
+            pitch,
             sample,
             gain,
             age: self.voice_counter,
@@ -604,21 +643,40 @@ impl Engine {
         for rx in queues.iter_mut() {
             while let Ok(cmd) = rx.pop() {
                 match cmd {
-                    Command::Trigger { pad, velocity } => self.trigger(pad, velocity),
+                    Command::Trigger {
+                        pad,
+                        velocity,
+                        pitch,
+                    } => self.trigger_pitched(pad, velocity, pitch),
                     Command::SetSample { pad, sample } => self.set_sample(pad, sample),
                     Command::SetPadParams { pad, params } => self.set_pad_params(pad, params),
                     Command::SetFx(fx) => self.set_fx(fx),
                     Command::SetPattern(p) => self.set_pattern(*p),
                     Command::SetArrangement(a) => self.set_arrangement(*a),
-                    Command::NoteRepeat { pad, velocity } => {
-                        if pad < NUM_PADS {
-                            self.repeat_pads[pad] = velocity;
+                    Command::NoteRepeat {
+                        slot,
+                        pad,
+                        velocity,
+                        pitch,
+                    } => {
+                        if slot < REPEAT_SLOTS && pad < NUM_PADS {
+                            self.repeats[slot] = Repeat {
+                                pad,
+                                velocity,
+                                pitch,
+                            };
                         }
                     }
+                    Command::StopRepeats => self.repeats = [Repeat::default(); REPEAT_SLOTS],
                     Command::SetRepeatRate(r) => self.repeat_rate = r.max(1),
-                    Command::SkipOnce { pad, tick } => {
-                        if pad < NUM_PADS {
-                            self.skip_once[pad] = Some(tick);
+                    Command::SkipOnce { pad, tick, pitch } => {
+                        // Pas d'allocation dans le thread audio : la liste a une taille fixe.
+                        let skip = (pad, tick, pitch);
+                        if !self.skip_once.contains(&skip) {
+                            if self.skip_once.len() == MAX_SKIPS {
+                                self.skip_once.remove(0);
+                            }
+                            self.skip_once.push(skip);
                         }
                     }
                     Command::SetMute { pad, muted } => self.set_mute(pad, muted),
@@ -652,10 +710,11 @@ impl Engine {
                         if e.tick != self.tick {
                             break;
                         }
-                        if self.skip_once[e.pad] == Some(e.tick) {
-                            self.skip_once[e.pad] = None;
+                        let skip = (e.pad, e.tick, e.pitch);
+                        if let Some(i) = self.skip_once.iter().position(|&s| s == skip) {
+                            self.skip_once.swap_remove(i);
                         } else if !self.muted[e.pad] {
-                            self.trigger(e.pad, e.velocity);
+                            self.trigger_pitched(e.pad, e.velocity, e.pitch);
                         }
                         self.next_event += 1;
                     }
@@ -666,14 +725,23 @@ impl Engine {
                     self.free_tick
                 };
                 if clock % self.repeat_rate == 0 {
-                    for pad in 0..NUM_PADS {
-                        let v = self.repeat_pads[pad];
-                        if v > 0 {
-                            self.trigger(pad, v);
+                    for slot in 0..REPEAT_SLOTS {
+                        let Repeat {
+                            pad,
+                            velocity,
+                            pitch,
+                        } = self.repeats[slot];
+                        // Deux touches qui répètent le même son à la même hauteur : un seul coup.
+                        let doubled = self.repeats[..slot]
+                            .iter()
+                            .any(|r| r.velocity > 0 && r.pad == pad && r.pitch == pitch);
+                        if velocity > 0 && !doubled {
+                            self.trigger_pitched(pad, velocity, pitch);
                             if let Some(tx) = self.rec_tx.as_mut() {
                                 let hit = RepeatHit {
                                     pad,
-                                    velocity: v,
+                                    velocity,
+                                    pitch,
                                     tick: self.tick,
                                     section: self.section as u32,
                                 };
@@ -931,7 +999,8 @@ mod tests {
         }));
         assert!(c.send(Command::Trigger {
             pad: 2,
-            velocity: 127
+            velocity: 127,
+            pitch: 0,
         }));
         let mut out = vec![0.0; 8];
         e.process(&mut out, 2);
@@ -940,7 +1009,8 @@ mod tests {
         let mut c2 = e.controller();
         assert!(c2.send(Command::Trigger {
             pad: 2,
-            velocity: 127
+            velocity: 127,
+            pitch: 0,
         }));
         let mut out = vec![0.0; 8];
         e.process(&mut out, 2);
@@ -1024,6 +1094,7 @@ mod tests {
             tick: 7,
             pad: 0,
             velocity: 127,
+            pitch: 0,
         });
         e.set_pattern(s);
         assert_eq!(onsets(&e.render_loops(1, 0.0)), vec![7 * 50]);
@@ -1040,10 +1111,15 @@ mod tests {
             tick: 96,
             pad: 0,
             velocity: 127,
+            pitch: 0,
         });
         e.set_pattern(s);
         let mut c = e.controller();
-        c.send(Command::SkipOnce { pad: 0, tick: 96 });
+        c.send(Command::SkipOnce {
+            pad: 0,
+            tick: 96,
+            pitch: 0,
+        });
         c.send(Command::Play);
         let len = 384 * 50;
         let mut out = vec![0.0f32; 2 * len * 2];
@@ -1062,6 +1138,7 @@ mod tests {
             tick: 96,
             pad: 0,
             velocity: 127,
+            pitch: 0,
         });
         e.set_pattern(s);
         let mut c = e.controller();
@@ -1076,6 +1153,7 @@ mod tests {
         c.send(Command::Trigger {
             pad: 0,
             velocity: 127,
+            pitch: 0,
         });
         let mut out = vec![0.0f32; 2 * 100];
         e.process(&mut out, 2);
@@ -1098,6 +1176,7 @@ mod tests {
             tick: 0,
             pad: 0,
             velocity: 127,
+            pitch: 0,
         });
         let render = |seq: Sequence| {
             let mut e = Engine::new(9600);
@@ -1151,8 +1230,10 @@ mod tests {
         let mut hits = e.repeat_output();
         c.send(Command::SetRepeatRate(24));
         c.send(Command::NoteRepeat {
+            slot: 0,
             pad: 0,
             velocity: 127,
+            pitch: 0,
         });
         c.send(Command::Play);
         let mut out = vec![0.0f32; 2 * 96 * 50 * 2];
@@ -1169,8 +1250,10 @@ mod tests {
         }
         assert_eq!(n, 8);
         c.send(Command::NoteRepeat {
+            slot: 0,
             pad: 0,
             velocity: 0,
+            pitch: 0,
         });
         let mut out = vec![0.0f32; 96 * 50 * 2];
         e.process(&mut out, 2);
@@ -1376,11 +1459,13 @@ mod tests {
             tick: 25,
             pad: 0,
             velocity: 100,
+            pitch: 0,
         }); // hors grille 24 PPQN
         seq.add(Note {
             tick: 24,
             pad: 1,
             velocity: 100,
+            pitch: 0,
         }); // 2e double-croche : swinguée
         e.set_arrangement(vec![seq]);
         let ticks: Vec<(usize, u32)> = e.section_events[0]
@@ -1487,5 +1572,87 @@ mod tests {
         // Échantillon 1 : position 1,5. SP-1200 relit l'échantillon 1, MPC3000 interpole.
         assert!((sp[1] - sp[0]).abs() > 0.0);
         assert_ne!(sp[1], mpc[1]);
+    }
+
+    /// Vitesse de lecture de chaque voix.
+    fn voice_steps(e: &Engine) -> Vec<f64> {
+        e.voices.iter().map(|v| v.step).collect()
+    }
+
+    #[test]
+    fn a_hit_carries_its_own_pitch() {
+        let mut e = Engine::new(9600);
+        e.set_sample(0, Arc::new(Sample::new("s", vec![0.5; 5000])));
+        e.set_pad_params(
+            0,
+            PadParams {
+                tune: 12.0,
+                ..Default::default()
+            },
+        );
+        // Un accord sur un seul pad : chaque voix garde sa hauteur, ajoutée à l'accord du pad.
+        e.trigger_pitched(0, 100, 0);
+        e.trigger_pitched(0, 100, 12);
+        e.trigger_pitched(0, 100, -24);
+        assert_eq!(voice_steps(&e), vec![2.0, 4.0, 0.5]);
+        // Changer l'accord du pad pendant la lecture garde l'écart entre les notes.
+        e.set_pad_params(0, PadParams::default());
+        assert_eq!(voice_steps(&e), vec![1.0, 2.0, 0.25]);
+    }
+
+    #[test]
+    fn the_sequencer_plays_pitched_notes_and_skips_live_ones() {
+        let mut e = Engine::new(9600);
+        e.set_sample(0, Arc::new(Sample::new("s", vec![0.5; 9000])));
+        let mut s = Sequence::empty(1);
+        for pitch in [0, 12] {
+            s.add(crate::sequencer::Note {
+                tick: 0,
+                pad: 0,
+                velocity: 100,
+                pitch,
+            });
+        }
+        e.set_pattern(s);
+        let mut c = e.controller();
+        c.send(Command::Play);
+        e.process(&mut [0.0; 4], 2);
+        assert_eq!(voice_steps(&e), vec![1.0, 2.0]);
+        // La note de l'accord déjà entendue en direct est sautée, l'autre joue.
+        e.stop();
+        e.voices.clear();
+        c.send(Command::Play);
+        c.send(Command::SkipOnce {
+            pad: 0,
+            tick: 0,
+            pitch: 0,
+        });
+        e.process(&mut [0.0; 4], 2);
+        assert_eq!(voice_steps(&e), vec![2.0]);
+    }
+
+    #[test]
+    fn note_repeat_holds_a_chord_on_one_pad() {
+        let mut e = Engine::new(9600);
+        e.set_sample(0, Arc::new(Sample::new("s", vec![0.5; 9000])));
+        let mut c = e.controller();
+        let mut hits = e.repeat_output();
+        // Trois touches tenues, dont deux à la même hauteur.
+        for (slot, pitch) in [(36, 0), (43, 7), (MIDI_SLOTS, 0)] {
+            c.send(Command::NoteRepeat {
+                slot,
+                pad: 0,
+                velocity: 100,
+                pitch,
+            });
+        }
+        e.process(&mut [0.0; 4], 2);
+        let got: Vec<i8> = std::iter::from_fn(|| hits.pop().ok())
+            .map(|h| h.pitch)
+            .collect();
+        assert_eq!(got, vec![0, 7]);
+        c.send(Command::StopRepeats);
+        e.process(&mut vec![0.0; 9600 * 2], 2);
+        assert!(hits.pop().is_err());
     }
 }

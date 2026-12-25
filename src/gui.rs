@@ -208,6 +208,23 @@ const LISTEN_KEYS_HEIGHT: f32 = 106.0;
 /// Largeur réservée à la réglette de vitesse à droite de la forme d'onde (écart compris).
 const PITCH_FADER_WIDTH: f32 = 86.0;
 
+/// Octaves proposées pour le pad 1 en mode 16 HAUTEURS.
+const PITCH_OCTAVES: std::ops::RangeInclusive<i8> = -2..=1;
+
+/// 16 HAUTEURS : hauteur du pad `pad` (0 = pad 1), en demi-tons.
+fn sixteen_pitch(pad: usize, octave: i8) -> i8 {
+    octave * 12 + pad.min(NUM_PADS - 1) as i8
+}
+
+/// Écart de hauteur affiché sur les pads et dans la grille : « +3 », « −5 » (0 : « 0 »).
+fn pitch_label(pitch: i8) -> String {
+    match pitch {
+        0 => "0".into(),
+        p if p < 0 => format!("−{}", p.unsigned_abs()),
+        p => format!("+{p}"),
+    }
+}
+
 /// 16 LEVELS : vélocité du pad `pad` (0 = pad 1, le plus doux ; 15 = pad 16, 127).
 fn sixteen_level_velocity(pad: usize) -> u8 {
     (((pad.min(NUM_PADS - 1) + 1) * 127).div_ceil(NUM_PADS)) as u8
@@ -291,7 +308,7 @@ pub struct App {
     visible_rows: usize,
     status: String,
     recording: bool,
-    midi_rx: Receiver<(usize, u8)>,
+    midi_rx: Receiver<midi::MidiHit>,
     midi: MidiInputs,
     flash: [Option<Instant>; NUM_PADS],
     selected: usize,
@@ -304,7 +321,13 @@ pub struct App {
     /// Touche 16 LEVELS : le son de ce pad joue sur les 16 pads, du plus doux (pad 1) au plus
     /// fort (pad 16).
     sixteen_levels: Option<usize>,
-    /// Pads 4×4 réellement frappés (souris, clavier) : ils s'allument, même en 16 LEVELS.
+    /// Touche 16 HAUTEURS : le son de ce pad joue sur les 16 pads, un demi-ton de plus par pad.
+    sixteen_pitches: Option<usize>,
+    /// Octave du pad 1 en mode 16 HAUTEURS (0 = hauteur du pad).
+    pitch_octave: i8,
+    /// Le mode 16 HAUTEURS, partagé avec les entrées MIDI.
+    pitch_keys: Arc<midi::PitchKeys>,
+    /// Pads 4×4 réellement frappés (souris, clavier) : ils s'allument, même en 16 LEVELS et 16 HAUTEURS.
     pad_lit: [Option<Instant>; NUM_PADS],
     /// Écran « Table de mixage » affiché à la place du séquenceur et des pads.
     mixer_open: bool,
@@ -505,9 +528,14 @@ impl App {
         let skin = prefs.skin;
         skin.apply(&ctx);
         let ui_ctx = ctx.clone();
-        let midi = midi::connect_all(midi_ctrls, midi_tx, repeat_flag.clone(), move || {
-            ctx.request_repaint()
-        });
+        let pitch_keys = Arc::new(midi::PitchKeys::default());
+        let midi = midi::connect_all(
+            midi_ctrls,
+            midi_tx,
+            repeat_flag.clone(),
+            pitch_keys.clone(),
+            move || ctx.request_repaint(),
+        );
         let mut app = Self {
             ctrl,
             position,
@@ -531,6 +559,9 @@ impl App {
             sample_open: false,
             full_level: false,
             sixteen_levels: None,
+            sixteen_pitches: None,
+            pitch_octave: 0,
+            pitch_keys,
             pad_lit: [None; NUM_PADS],
             mixer_open: false,
             autotune_open: false,
@@ -1088,16 +1119,20 @@ impl App {
 
     /// Un pad vient d'être joué (souris, clavier ou MIDI) : allume-le et, en enregistrement,
     /// l'inscrit dans la séquence qui joue.
-    fn pad_hit(&mut self, pad: usize, velocity: u8, already_sent: bool) {
+    fn pad_hit(&mut self, pad: usize, velocity: u8, pitch: i8, already_sent: bool) {
         if !already_sent {
-            self.ctrl.send(Command::Trigger { pad, velocity });
+            self.ctrl.send(Command::Trigger {
+                pad,
+                velocity,
+                pitch,
+            });
         }
         self.flash[pad] = Some(Instant::now());
         self.visible_rows = self.visible_rows.max(pad + 1);
         if self.recording && self.playing {
             let section = self.section_pos.load(Ordering::Relaxed);
             let pos = self.position.load(Ordering::Relaxed);
-            self.record_note(pad, velocity, section, pos, true);
+            self.record_note((pad, velocity, pitch), section, pos, true);
         }
     }
 
@@ -1105,12 +1140,18 @@ impl App {
     /// au lieu de superposer les deux lectures.
     fn listen_pad(&mut self, pad: usize) {
         self.ctrl.send(Command::StopPad(pad));
-        self.pad_hit(pad, self.default_velocity.max(100), false);
+        self.pad_hit(pad, self.default_velocity.max(100), 0, false);
     }
 
-    /// Inscrit une note jouée à `pos` (tick dans la section `section`), quantifiée selon le réglage.
+    /// Inscrit une note (pad, vélocité, hauteur) jouée à `pos` (tick dans la section `section`), quantifiée selon le réglage.
     /// `live` : le coup a déjà été entendu, il ne faut pas le rejouer s'il est calé juste après.
-    fn record_note(&mut self, pad: usize, velocity: u8, section: u32, pos: u32, live: bool) {
+    fn record_note(
+        &mut self,
+        (pad, velocity, pitch): (usize, u8, i8),
+        section: u32,
+        pos: u32,
+        live: bool,
+    ) {
         if pos == u32::MAX {
             return;
         }
@@ -1129,10 +1170,11 @@ impl App {
             tick,
             pad,
             velocity,
+            pitch,
         });
         let ahead = tick > pos || (tick < pos && single && pos - tick > len / 2);
         if live && ahead {
-            self.ctrl.send(Command::SkipOnce { pad, tick });
+            self.ctrl.send(Command::SkipOnce { pad, tick, pitch });
         }
         self.push_arrangement();
     }
@@ -1292,7 +1334,7 @@ impl App {
                 return;
             }
         };
-        self.sixteen_levels = None;
+        self.leave_spread_modes();
         let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
         self.machine = if project.colour_on {
             project.machine
@@ -1440,7 +1482,7 @@ impl App {
         self.selected = 0;
         self.visible_rows = 8;
         self.sample_open = false;
-        self.sixteen_levels = None;
+        self.leave_spread_modes();
         self.first_hit = None;
         self.grid_hit = None;
         self.tempo = None;
@@ -1515,43 +1557,57 @@ impl App {
         self.note_repeat = on;
         self.repeat_flag.store(on, Ordering::Relaxed);
         if !on {
-            for pad in 0..NUM_PADS {
-                self.ctrl.send(Command::NoteRepeat { pad, velocity: 0 });
-            }
+            self.ctrl.send(Command::StopRepeats);
             self.mouse_repeat = None;
         }
     }
 
-    /// Pad réellement joué et vélocité d'un pad pressé, selon FULL LEVEL et 16 LEVELS.
-    fn pad_target(&self, pad: usize) -> (usize, u8) {
-        match self.sixteen_levels {
-            Some(src) => (src, sixteen_level_velocity(pad)),
-            None if self.full_level => (pad, 127),
-            None => (pad, self.default_velocity),
+    /// Pad réellement joué, vélocité et hauteur d'un pad pressé, selon FULL LEVEL, 16 LEVELS et
+    /// 16 HAUTEURS.
+    fn pad_target(&self, pad: usize) -> (usize, u8, i8) {
+        if let Some(src) = self.sixteen_levels {
+            return (src, sixteen_level_velocity(pad), 0);
         }
+        let velocity = if self.full_level {
+            127
+        } else {
+            self.default_velocity
+        };
+        match self.sixteen_pitches {
+            Some(src) => (src, velocity, sixteen_pitch(pad, self.pitch_octave)),
+            None => (pad, velocity, 0),
+        }
+    }
+
+    /// Pad dont le son est étalé sur les 16 pads (16 LEVELS ou 16 HAUTEURS).
+    fn spread_pad(&self) -> Option<usize> {
+        self.sixteen_levels.or(self.sixteen_pitches)
     }
 
     /// Pad pressé (clavier, souris) : coup simple, ou début du Note Repeat.
     fn pad_down(&mut self, pad: usize) {
         self.pad_lit[pad] = Some(Instant::now());
-        let (target, velocity) = self.pad_target(pad);
+        let (target, velocity, pitch) = self.pad_target(pad);
         if self.note_repeat {
             self.ctrl.send(Command::NoteRepeat {
+                slot: engine::MIDI_SLOTS + pad,
                 pad: target,
                 velocity,
+                pitch,
             });
             self.flash[target] = Some(Instant::now());
         } else {
-            self.pad_hit(target, velocity, false);
+            self.pad_hit(target, velocity, pitch, false);
         }
     }
 
     fn pad_up(&mut self, pad: usize) {
         if self.note_repeat {
-            let (target, _) = self.pad_target(pad);
             self.ctrl.send(Command::NoteRepeat {
-                pad: target,
+                slot: engine::MIDI_SLOTS + pad,
+                pad,
                 velocity: 0,
+                pitch: 0,
             });
         }
     }
@@ -1559,9 +1615,7 @@ impl App {
     /// Arrête les Note Repeat en cours (avant de changer ce que jouent les pads).
     fn stop_repeats(&mut self) {
         if self.note_repeat {
-            for pad in 0..NUM_PADS {
-                self.ctrl.send(Command::NoteRepeat { pad, velocity: 0 });
-            }
+            self.ctrl.send(Command::StopRepeats);
             self.mouse_repeat = None;
         }
     }
@@ -1575,13 +1629,46 @@ impl App {
         }
     }
 
-    /// 16 LEVELS sur le pad choisi (ou arrêt). Exclusif avec FULL LEVEL.
+    /// 16 LEVELS sur le pad choisi (ou arrêt). Exclusif avec FULL LEVEL et 16 HAUTEURS.
     fn set_sixteen_levels(&mut self, on: bool) {
         self.stop_repeats();
-        self.sixteen_levels = on.then_some(self.selected);
+        self.leave_spread_modes();
         if on {
+            self.sixteen_levels = Some(self.selected);
             self.full_level = false;
         }
+    }
+
+    /// 16 HAUTEURS sur le pad choisi (ou arrêt). Exclusif avec 16 LEVELS.
+    fn set_sixteen_pitches(&mut self, on: bool) {
+        self.stop_repeats();
+        self.leave_spread_modes();
+        if on {
+            self.sixteen_pitches = Some(self.selected);
+            self.share_pitch_keys();
+        }
+    }
+
+    /// Change l'octave du pad 1 en mode 16 HAUTEURS.
+    fn set_pitch_octave(&mut self, octave: i8) {
+        self.stop_repeats();
+        self.pitch_octave = octave.clamp(*PITCH_OCTAVES.start(), *PITCH_OCTAVES.end());
+        self.share_pitch_keys();
+    }
+
+    /// Éteint 16 LEVELS et 16 HAUTEURS : chaque pad retrouve son propre son.
+    fn leave_spread_modes(&mut self) {
+        self.sixteen_levels = None;
+        self.sixteen_pitches = None;
+        self.share_pitch_keys();
+    }
+
+    /// Les contrôleurs MIDI suivent le mode 16 HAUTEURS.
+    fn share_pitch_keys(&self) {
+        let mode = self
+            .sixteen_pitches
+            .map(|pad| (pad, sixteen_pitch(0, self.pitch_octave)));
+        self.pitch_keys.set(mode);
     }
 
     /// Premier pad joué par la séquence courante dont le son (zone DÉBUT–FIN, accord compris)
@@ -1590,7 +1677,10 @@ impl App {
         let spt = samples_per_tick(self.sample_rate, self.bpm);
         self.pads.iter().enumerate().find_map(|(pad, p)| {
             let s = p.prepared.as_ref()?;
-            let samples = s.region_len() as f64 / crate::engine::speed_ratio(&p.params);
+            // C'est la première note du pad qui compte : sa hauteur change la durée du son.
+            let pitch = self.seq().notes.iter().find(|n| n.pad == pad)?.pitch;
+            let speed = engine::speed_ratio(&p.params) * engine::note_ratio(pitch);
+            let samples = s.region_len() as f64 / speed;
             let bars = self.seq().bars_to_fit(pad, samples / spt)?;
             Some((pad, samples / self.sample_rate as f64, bars))
         })
@@ -2012,7 +2102,7 @@ impl App {
             self.selected = self.selected.saturating_sub(1);
         }
         self.flash = [None; NUM_PADS];
-        self.sixteen_levels = None;
+        self.leave_spread_modes();
         for p in pad..NUM_PADS {
             self.ctrl.send(Command::StopPad(p));
             let sample = self.pads[p]
@@ -2652,6 +2742,7 @@ impl App {
                     tick: offset + i as u32 * PPQN,
                     pad: pad + i,
                     velocity,
+                    pitch: 0,
                 });
             }
             offset += loop_ticks;
@@ -3873,6 +3964,34 @@ impl App {
                             );
                         }
                     }
+                    // Hauteur des notes jouées en 16 HAUTEURS (« ×3 » : un accord de trois notes).
+                    let mut labels: std::collections::BTreeMap<(usize, u32), (i8, usize)> =
+                        Default::default();
+                    for n in self.seq().notes.iter().filter(|n| n.pad < rows) {
+                        let c = n.tick / col_ticks;
+                        if (first as u32..last as u32).contains(&c) {
+                            let e = labels.entry((n.pad, c)).or_insert((n.pitch, 0));
+                            e.1 += 1;
+                        }
+                    }
+                    for ((pad, c), (pitch, count)) in labels {
+                        if (pitch == 0 && count == 1) || cell < 20.0 {
+                            continue;
+                        }
+                        let text = if count > 1 { format!("×{count}") } else { pitch_label(pitch) };
+                        let at = egui::pos2(
+                            rect.left() + (c as f32 + 0.5) * cell + 1.0,
+                            top + (pad as f32 + 0.5) * ROW_H - 1.0,
+                        );
+                        let ink = if paper { pal.bg } else { Color32::WHITE };
+                        painter.text(
+                            at,
+                            egui::Align2::CENTER_CENTER,
+                            text,
+                            egui::FontId::proportional(10.0),
+                            ink,
+                        );
+                    }
                     // Barres de mesure
                     for c in (first..=last).filter(|c| c % cols_per_bar == 0) {
                         let x = rect.left() + c as f32 * cell;
@@ -3930,9 +4049,17 @@ impl App {
                         let seq = self.seq_mut();
                         let mut placed = false;
                         if accent {
+                            // L'accent garde la hauteur des notes déjà posées.
+                            let mut pitches: Vec<i8> =
+                                seq.notes_in(pad, t0, t1).map(|n| n.pitch).collect();
+                            if pitches.is_empty() {
+                                pitches.push(0);
+                            }
                             seq.remove_in(pad, t0, t1);
                             if v != 127 {
-                                seq.add(Note { tick: t0, pad, velocity: 127 });
+                                for pitch in pitches {
+                                    seq.add(Note { tick: t0, pad, velocity: 127, pitch });
+                                }
                                 placed = true;
                             }
                             changed = true;
@@ -3940,7 +4067,7 @@ impl App {
                             if v > 0 {
                                 seq.remove_in(pad, t0, t1);
                             } else {
-                                seq.add(Note { tick: t0, pad, velocity: dv });
+                                seq.add(Note { tick: t0, pad, velocity: dv, pitch: 0 });
                                 placed = true;
                             }
                             changed = true;
@@ -3967,8 +4094,18 @@ impl App {
                                 }
                             }
                             let v = self.seq().velocity_in(pad, t0, t1);
+                            let pitches: Vec<String> = self
+                                .seq()
+                                .notes_in(pad, t0, t1)
+                                .map(|n| pitch_label(n.pitch))
+                                .collect();
+                            let pitch = if pitches.iter().all(|p| p == "0") {
+                                String::new()
+                            } else {
+                                format!("Hauteur {} demi-tons · ", pitches.join(", "))
+                            };
                             resp.clone().on_hover_text(format!(
-                                "Vélocité {v} · molette pour la changer · clic : effacer · clic droit : accent"
+                                "{pitch}Vélocité {v} · molette pour la changer · clic : effacer · clic droit : accent"
                             ));
                         }
                     }
@@ -4592,14 +4729,16 @@ impl eframe::App for App {
                 self.pad_up(pad);
             }
         }
-        while let Ok((pad, vel)) = self.midi_rx.try_recv() {
-            if vel == 0 {
-                continue;
+        while let Ok(h) = self.midi_rx.try_recv() {
+            // En 16 HAUTEURS, le pad qui correspond à la note s'allume (s'il est à l'écran).
+            if let Some(key) = midi::note_to_pad(h.note).filter(|_| self.sixteen_pitches.is_some())
+            {
+                self.pad_lit[key] = Some(Instant::now());
             }
             if self.note_repeat {
-                self.flash[pad] = Some(Instant::now());
+                self.flash[h.pad] = Some(Instant::now());
             } else {
-                self.pad_hit(pad, vel, true);
+                self.pad_hit(h.pad, h.velocity, h.pitch, true);
             }
         }
         // Coups du Note Repeat : on les allume et, en enregistrement, on les inscrit.
@@ -4610,7 +4749,7 @@ impl eframe::App for App {
         for h in hits {
             self.flash[h.pad] = Some(Instant::now());
             if self.recording && self.playing {
-                self.record_note(h.pad, h.velocity, h.section, h.tick, false);
+                self.record_note((h.pad, h.velocity, h.pitch), h.section, h.tick, false);
             }
         }
         if self.note_repeat
@@ -4930,6 +5069,7 @@ mod tests {
             tick: 37,
             pad: 3,
             velocity: 88,
+            pitch: 0,
         });
         let project = ProjectFile {
             version: 1,
@@ -5383,6 +5523,48 @@ mod tests {
         assert!(app.autotune_open && !app.mixer_open && !app.sample_open);
     }
 
+    #[test]
+    fn sixteen_pitches_climb_by_semitones() {
+        assert_eq!(sixteen_pitch(0, 0), 0);
+        assert_eq!(sixteen_pitch(15, 1), 27);
+        assert_eq!(sixteen_pitch(0, -2), -24);
+        assert_eq!(pitch_label(3), "+3");
+        assert_eq!(pitch_label(-5), "−5");
+        assert_eq!(pitch_label(0), "0");
+    }
+
+    /// 16 HAUTEURS : les pads jouent le son choisi, et les notes enregistrées gardent leur
+    /// hauteur. Demande une sortie audio : `cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn sixteen_pitches_play_and_record_the_chosen_pad() {
+        let _audio = audio_lock();
+        let mut app = App::new(None, egui::Context::default()).unwrap();
+        app.set_source(6, "basse".into(), vec![0.5; 4000], 44_100);
+        app.selected = 6;
+        app.set_sixteen_levels(true);
+        app.set_sixteen_pitches(true);
+        assert_eq!(app.sixteen_levels, None);
+        assert_eq!(app.pad_target(3), (6, app.default_velocity, 3));
+        app.set_pitch_octave(-1);
+        app.set_full_level(true);
+        assert_eq!(app.pad_target(3), (6, 127, -9));
+        assert_eq!(app.pitch_keys.target(midi::FIRST_NOTE), Some((6, -12)));
+        // Un accord enregistré : trois notes sur la ligne du son.
+        app.quantize = Quantize::Sixteenth;
+        let before = app.seq().notes_in(6, 0, 24).count();
+        for pad in [0, 4, 7] {
+            let target = app.pad_target(pad);
+            app.record_note(target, 0, 2, true);
+        }
+        let pitches: Vec<i8> = app.seq().notes_in(6, 0, 24).map(|n| n.pitch).collect();
+        assert_eq!(before, 0);
+        assert_eq!(pitches, vec![-12, -8, -5]);
+        app.set_sixteen_pitches(false);
+        assert_eq!(app.pad_target(3), (3, 127, 0));
+        assert_eq!(app.pitch_keys.target(midi::FIRST_NOTE), Some((0, 0)));
+    }
+
     /// Aller-retour complet d'un projet. Demande une sortie audio : `cargo test -- --ignored`.
     #[test]
     #[ignore]
@@ -5405,6 +5587,7 @@ mod tests {
             tick: 1000,
             pad: 6,
             velocity: 77,
+            pitch: 0,
         });
         app.sequences.push(s);
         app.song = vec![SongStep {
