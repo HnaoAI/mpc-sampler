@@ -48,7 +48,7 @@ Un kit de batterie acoustique est déjà chargé : chaque ligne du séquenceur e
 @ ecran-principal | L'écran principal : barre du haut, bibliothèque, séquenceur, pads.
 - En haut, une seule barre : l'écran LCD, les touches REC / STOP / PLAY / PAUSE, le tempo, le swing et la machine. Tout à droite : la version, « ☰ Fichier » (Nouveau, Ouvrir, Enregistrer, Charger un kit, Exporter l'audio, Grille texte, Skin), « Thème clair / sombre » et « ❓ Aide ».
 - Au milieu : la barre de la séquence et la grille du séquenceur.
-- En bas : les 16 pads en 4 × 4, comme sur la MPC (chapitre 4). À leur gauche, en colonne : la molette de vélocité, la touche TABLE DE MIXAGE et la touche SAMPLE. À leur droite : FULL LEVEL, 16 LEVELS et NOTE REPEAT.
+- En bas : les 16 pads en 4 × 4, comme sur la MPC (chapitre 4). À leur gauche, en colonne : la molette de vélocité, la touche TABLE DE MIXAGE et la touche SAMPLE. À leur droite : FULL LEVEL, 16 LEVELS, 16 HAUTEURS et NOTE REPEAT, puis la touche AUTOTUNE.
 - À gauche : la bibliothèque (sons, kits, projets), décrite plus bas.
 
 # Les deux autres écrans
@@ -87,7 +87,7 @@ Il affiche la séquence en cours, la mesure et le temps qui jouent, le tempo, le
 @ grille | La grille du séquenceur et les boutons au début de chaque ligne.
 
 # Poser et effacer
-- Clic sur une case vide : pose un coup, à la vélocité de la molette « VÉLOCITÉ » (barre du haut).
+- Clic sur une case vide : pose un coup, à la vélocité de la molette « VÉLOCITÉ » (à gauche des pads).
 - Clic sur un coup : l'efface.
 - Clic droit (ou Maj + clic) : coup accentué (vélocité maximale, 127). Un second clic droit l'enlève.
 - Molette (ou deux doigts sur le trackpad) au-dessus d'un coup : change sa vélocité. Plus la case est claire, plus le coup est fort.
@@ -405,12 +405,12 @@ Tout est dans le menu « ☰ Fichier », en haut à droite.
 @ onglet-midi | L'onglet MIDI, dans la page Sample.
 
 # Entrées : jouer avec un contrôleur
-- Branche ton contrôleur (pads, clavier) ; il apparaît dans la liste. Sinon, clique « Actualiser la liste ».
+- Branche ton contrôleur (pads, clavier) avant de lancer l'app ; il apparaît dans la liste. S'il n'y est pas, laisse-le branché, enregistre ton projet, puis quitte et relance l'app : les entrées sont cherchées au lancement seulement.
 - Les notes 36 à 51 (C1 à D#2) jouent les pads 1 à 16, avec la vélocité. C'est la disposition habituelle des contrôleurs à pads.
 - Quand 16 HAUTEURS est allumé (chapitre 4), les notes jouent le son choisi à toutes les hauteurs : un clavier MIDI devient un vrai clavier pour ce son.
 
 # Sortie : piloter une autre machine
-Choisis une sortie MIDI : la séquence y est envoyée pendant la lecture, avec les mêmes notes (36 à 51). Pratique pour faire jouer une vraie boîte à rythmes ou un logiciel. La hauteur des notes jouées en 16 HAUTEURS n'est pas envoyée.",
+Choisis une sortie MIDI (⟳ actualise la liste des sorties) : la séquence y est envoyée pendant la lecture, avec les mêmes notes (36 à 51). Pratique pour faire jouer une vraie boîte à rythmes ou un logiciel. La hauteur des notes jouées en 16 HAUTEURS n'est pas envoyée.",
     },
     Chapter {
         title: "14. Skins, réglages et mises à jour",
@@ -460,9 +460,12 @@ Les 4 stems sont rangés dans Musique › MPC Sampler › Stems › « nom du so
 # Édition
 - Cmd+Z : annuler la dernière opération
 - Cmd+Maj+Z ou Cmd+Y : rétablir
+- Cmd+N : nouveau projet
+- Cmd+O : ouvrir un projet
 - Cmd+S : enregistrer le projet
+- Cmd+Maj+S : enregistrer sous un autre nom
 - Cmd+F (aide ouverte) : rechercher dans l'aide
-- Échap : quitter la page Sample (plein écran) ou la table de mixage
+- Échap : quitter la page Sample, la table de mixage ou l'écran Autotune
 
 # Pads (clavier Mac français)
 - W X C V : pads 1 à 4
