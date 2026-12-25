@@ -52,6 +52,7 @@ La fenêtre s'ouvre avec le kit de batterie acoustique et une boucle d'exemple.
 - **Machine** : Akai MPC60, E-mu SP-1200, Akai MPC3000 ou Neutre. Choisir une machine applique d'office son son, sa polyphonie et son horloge (résolution, valeurs de swing). « Neutre » = son d'origine, sans coloration. Voir [docs/machines.md](docs/machines.md).
 - Bouton numéroté : écouter le pad. Bouton avec le nom : charger un autre WAV sur ce pad.
 - **Pads au clavier** (positions 4 × 4 comme sur la machine) : `W X C V` = pads 1–4, `Q S D F` = 5–8, `A Z E R` = 9–12, `1 2 3 4` = 13–16 (clavier AZERTY).
+- **16 HAUTEURS** : le son du pad choisi se joue comme un clavier sur les 16 pads (un demi-ton par pad, octave réglable) ou sur un clavier MIDI ; les notes enregistrées gardent leur hauteur.
 - **Contrôleur MIDI** : branché avant le lancement, ses notes 36 à 51 jouent les pads 1 à 16.
 - **REC** pendant la lecture : les pads joués s'inscrivent dans la séquence qui joue, selon la quantification.
 - **Projet** (`.mpcproj`, ⌘S) : séquences, song, tempo, swing, réglages des pads et effets, et l'emplacement des sons.

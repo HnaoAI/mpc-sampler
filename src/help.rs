@@ -132,7 +132,19 @@ Il affiche la séquence en cours, la mesure et le temps qui jouent, le tempo, le
 - Glisse un son de la bibliothèque sur un pad pour l'y charger.
 - FULL LEVEL : tous les coups partent à la vélocité maximale (127), quelle que soit la molette de vélocité. Rappuie pour l'arrêter.
 - 16 LEVELS : le son du pad choisi joue sur les 16 pads, du plus doux (pad 1, vélocité 8) au plus fort (pad 16, vélocité 127), comme sur la MPC60. Chaque pad affiche sa vélocité ; en enregistrement, les coups s'inscrivent sur la ligne de ce son. Rappuie pour retrouver les 16 sons. FULL LEVEL et 16 LEVELS ne marchent pas ensemble : allumer l'un éteint l'autre.
+- 16 HAUTEURS : le son du pad choisi se joue comme un clavier sur les 16 pads (voir plus bas).
 - NOTE REPEAT : tenir un pad le rejoue en rythme (le pas se règle dans la barre de la séquence, chapitre 5).
+
+# Jouer une mélodie avec un seul son (16 HAUTEURS)
+@ hauteurs | 16 HAUTEURS allumé : chaque pad joue le même son, un demi-ton plus haut que le précédent.
+- Choisis le pad du son (une basse, une note de piano, une voix…), puis appuie sur 16 HAUTEURS, à droite des pads.
+- Le pad 1 joue le son à sa hauteur d'origine, le pad 2 un demi-ton au-dessus, et ainsi de suite jusqu'au pad 16 (+15). Chaque pad affiche son écart en demi-tons (dt).
+- « Octave − » et « + » décalent les 16 pads d'une octave : jusqu'à deux octaves plus grave et une plus aiguë.
+- Tu peux jouer à la souris, au clavier de l'ordinateur ou avec un contrôleur MIDI. Avec un clavier MIDI, les touches au-delà des 16 pads jouent aussi, jusqu'à trois octaves de part et d'autre.
+- Plusieurs pads ensemble font un accord. NOTE REPEAT et FULL LEVEL marchent aussi dans ce mode.
+- En enregistrement (REC), les notes s'inscrivent toutes sur la ligne du son, avec leur hauteur. La grille l'affiche dans la case (« +3 » ; « ×3 » pour un accord de trois notes). Un coup posé à la souris dans la grille reste à la hauteur du pad.
+- Rappuie sur 16 HAUTEURS pour retrouver les 16 sons.
+> Comme sur les machines d'origine, un son plus aigu est aussi plus court, et un son plus grave plus long. Un son en boucle ne joue qu'une note à la fois, et tourne jusqu'à STOP.
 
 # Régler un pad
 Choisis-le (clic sur un pad ou sur le nom de sa ligne), puis appuie sur la touche SAMPLE, à gauche des pads : la page Sample affiche sa forme d'onde et l'inspecteur, à droite, ses réglages : volume, accord, enveloppe, égaliseur, filtre, effets.",
@@ -395,9 +407,10 @@ Tout est dans le menu « ☰ Fichier », en haut à droite.
 # Entrées : jouer avec un contrôleur
 - Branche ton contrôleur (pads, clavier) ; il apparaît dans la liste. Sinon, clique « Actualiser la liste ».
 - Les notes 36 à 51 (C1 à D#2) jouent les pads 1 à 16, avec la vélocité. C'est la disposition habituelle des contrôleurs à pads.
+- Quand 16 HAUTEURS est allumé (chapitre 4), les notes jouent le son choisi à toutes les hauteurs : un clavier MIDI devient un vrai clavier pour ce son.
 
 # Sortie : piloter une autre machine
-Choisis une sortie MIDI : la séquence y est envoyée pendant la lecture, avec les mêmes notes (36 à 51). Pratique pour faire jouer une vraie boîte à rythmes ou un logiciel.",
+Choisis une sortie MIDI : la séquence y est envoyée pendant la lecture, avec les mêmes notes (36 à 51). Pratique pour faire jouer une vraie boîte à rythmes ou un logiciel. La hauteur des notes jouées en 16 HAUTEURS n'est pas envoyée.",
     },
     Chapter {
         title: "14. Skins, réglages et mises à jour",
@@ -479,6 +492,7 @@ pub const CAPTURES: &[(&str, &[u8])] = &[
     ),
     ("grille", include_bytes!("../assets/aide/grille.png")),
     ("pads", include_bytes!("../assets/aide/pads.png")),
+    ("hauteurs", include_bytes!("../assets/aide/hauteurs.png")),
     (
         "page-sample",
         include_bytes!("../assets/aide/page-sample.png"),

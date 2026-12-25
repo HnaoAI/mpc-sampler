@@ -31,6 +31,13 @@ pub struct Note {
     pub tick: u32,
     pub pad: usize,
     pub velocity: u8,
+    /// Hauteur en demi-tons par rapport à l'accord du pad (mode 16 HAUTEURS) ; 0 = celle du pad.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pitch: i8,
+}
+
+fn is_zero(pitch: &i8) -> bool {
+    *pitch == 0
 }
 
 /// Un déclenchement prêt à jouer (swing appliqué).
@@ -39,6 +46,7 @@ pub struct Event {
     pub tick: u32,
     pub pad: usize,
     pub velocity: u8,
+    pub pitch: i8,
 }
 
 /// Grille de quantification.
@@ -143,10 +151,11 @@ impl Sequence {
     }
 
     fn sort(&mut self) {
-        self.notes.sort_by_key(|n| (n.tick, n.pad));
+        self.notes.sort_by_key(|n| (n.tick, n.pad, n.pitch));
     }
 
-    /// Ajoute une note (une note du même pad au même tick est remplacée).
+    /// Ajoute une note (une note du même pad à la même hauteur et au même tick est remplacée ;
+    /// des hauteurs différentes forment un accord).
     pub fn add(&mut self, note: Note) {
         if note.tick >= self.length_ticks() || note.pad >= NUM_PADS {
             return;
@@ -155,7 +164,7 @@ impl Sequence {
         match self
             .notes
             .iter_mut()
-            .find(|n| n.tick == note.tick && n.pad == note.pad)
+            .find(|n| n.tick == note.tick && n.pad == note.pad && n.pitch == note.pitch)
         {
             Some(n) => n.velocity = velocity,
             None => {
@@ -224,6 +233,7 @@ impl Sequence {
                 tick: t,
                 pad,
                 velocity,
+                pitch: 0,
             });
         }
     }
@@ -309,9 +319,10 @@ impl Sequence {
                 tick: swung_tick(clock.snap_tick(n.tick) % len, swing_percent),
                 pad: n.pad,
                 velocity: n.velocity,
+                pitch: n.pitch,
             })
             .collect();
-        ev.sort_by_key(|e| (e.tick, e.pad));
+        ev.sort_by_key(|e| (e.tick, e.pad, e.pitch));
         ev
     }
 
@@ -359,6 +370,7 @@ impl Sequence {
                         tick: i as u32 * TICKS_PER_STEP,
                         pad,
                         velocity: v,
+                        pitch: 0,
                     });
                 }
             }
@@ -366,7 +378,8 @@ impl Sequence {
         Ok(seq)
     }
 
-    /// Écrit la séquence en grille texte (au pas de la double-croche ; les notes hors grille sont arrondies).
+    /// Écrit la séquence en grille texte (au pas de la double-croche ; les notes hors grille sont
+    /// arrondies, et les hauteurs ne sont pas écrites).
     pub fn to_text(&self) -> String {
         let mut out =
             String::from("# pad  x = coup, X = accent, . = silence, | = barre de mesure\n");
@@ -455,17 +468,20 @@ mod tests {
                 Event {
                     tick: 0,
                     pad: 0,
-                    velocity: 100
+                    velocity: 100,
+                    pitch: 0,
                 },
                 Event {
                     tick: 48,
                     pad: 1,
-                    velocity: 127
+                    velocity: 127,
+                    pitch: 0,
                 },
                 Event {
                     tick: 96,
                     pad: 0,
-                    velocity: 100
+                    velocity: 100,
+                    pitch: 0,
                 },
             ]
         );
@@ -524,6 +540,7 @@ mod tests {
             tick: 10,
             pad: 0,
             velocity: 90,
+            pitch: 0,
         });
         s.set_bars(64);
         assert_eq!(s.notes.len(), 64);
@@ -534,6 +551,7 @@ mod tests {
             tick: s.length_ticks(),
             pad: 0,
             velocity: 90,
+            pitch: 0,
         }); // hors séquence : ignorée
         assert_eq!(s.notes.len(), 64);
     }
@@ -545,16 +563,19 @@ mod tests {
             tick: 13,
             pad: 2,
             velocity: 80,
+            pitch: 0,
         });
         s.add(Note {
             tick: 50,
             pad: 2,
             velocity: 120,
+            pitch: 0,
         });
         s.add(Note {
             tick: 383,
             pad: 2,
             velocity: 100,
+            pitch: 0,
         });
         assert_eq!(
             s.notes.iter().map(|n| n.tick).collect::<Vec<_>>(),
@@ -577,6 +598,7 @@ mod tests {
             tick: 0,
             pad: 0,
             velocity: 100,
+            pitch: 0,
         });
         s.nudge_velocity(0, 0, 24, 40);
         assert_eq!(s.velocity_in(0, 0, 24), 127);
@@ -616,5 +638,29 @@ mod tests {
         assert_eq!(s.get(2, 12), 70);
         assert_eq!(s.get(1, 4), 0);
         assert!(s.notes.iter().all(|n| n.pad < 3));
+    }
+
+    #[test]
+    fn pitched_notes_make_chords_and_survive_the_project_file() {
+        let note = |tick, pitch| Note {
+            tick,
+            pad: 2,
+            velocity: 90,
+            pitch,
+        };
+        let mut s = Sequence::empty(1);
+        s.add(note(0, 7));
+        s.add(note(0, 0));
+        s.add(note(5, 7));
+        assert_eq!(s.notes.len(), 3);
+        // Quantifier fusionne les doublons de même hauteur, pas l'accord.
+        s.quantize(Quantize::Sixteenth);
+        assert_eq!(s.notes, vec![note(0, 0), note(0, 7)]);
+        assert_eq!(s.events(50.0)[1].pitch, 7);
+        let json = serde_json::to_string(&s).unwrap();
+        assert_eq!(serde_json::from_str::<Sequence>(&json).unwrap(), s);
+        // Un projet d'avant les hauteurs s'ouvre : les notes sont à la hauteur du pad.
+        let old: Note = serde_json::from_str(r#"{"tick":0,"pad":2,"velocity":90}"#).unwrap();
+        assert_eq!(old, note(0, 0));
     }
 }

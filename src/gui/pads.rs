@@ -1,7 +1,7 @@
 //! Les 16 pads de la MPC, en 4 × 4 sous le séquenceur, disposés comme sur la machine : pad 1
 //! en bas à gauche, pad 16 en haut à droite (mêmes rangées que le clavier : WXCV, QSDF, AZER,
 //! 1234). À gauche, la molette de vélocité et les touches TABLE DE MIXAGE et SAMPLE ; à droite,
-//! FULL LEVEL, 16 LEVELS, NOTE REPEAT et la touche AUTOTUNE.
+//! FULL LEVEL, 16 LEVELS, 16 HAUTEURS, NOTE REPEAT et la touche AUTOTUNE.
 //!
 //! Dans la page Sample, une version réduite des pads sert seulement à choisir le pad à éditer.
 
@@ -9,13 +9,16 @@ use std::time::Duration;
 
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 
-use super::{library, mixer, sixteen_level_velocity, App, Tab, PAD_LABELS_AZERTY};
+use super::{
+    library, mixer, pitch_label, sixteen_level_velocity, sixteen_pitch, App, Tab,
+    PAD_LABELS_AZERTY, PITCH_OCTAVES,
+};
 
 /// Écart entre deux pads.
 const GAP: f32 = 10.0;
 /// Marge du cadre autour des 4 × 4 pads.
 const FRAME: f32 = 12.0;
-/// Largeur de la colonne de droite (FULL LEVEL, 16 LEVELS, NOTE REPEAT).
+/// Largeur de la colonne de droite (FULL LEVEL, 16 LEVELS, 16 HAUTEURS, NOTE REPEAT).
 const RIGHT_W: f32 = 170.0;
 /// Durée pendant laquelle un pad frappé reste allumé.
 const LIT_MS: u128 = 140;
@@ -81,7 +84,7 @@ impl App {
         }
     }
 
-    /// FULL LEVEL, 16 LEVELS et NOTE REPEAT, en touches allumées quand elles sont actives.
+    /// FULL LEVEL, 16 LEVELS, 16 HAUTEURS et NOTE REPEAT, en touches allumées quand elles sont actives.
     fn pad_modes_ui(&mut self, ui: &mut egui::Ui) {
         let w = RIGHT_W;
         ui.add_space(8.0);
@@ -102,6 +105,28 @@ impl App {
             .clicked()
         {
             self.set_sixteen_levels(!sixteen);
+        }
+        let pitches = self.sixteen_pitches.is_some();
+        let playable = pitches || self.pads[self.selected].full.is_some();
+        if ui
+            .add_enabled_ui(playable, |ui| {
+                ui.add_sized(
+                    [w, 30.0],
+                    egui::Button::new("16 HAUTEURS").selected(pitches),
+                )
+            })
+            .inner
+            .on_hover_text(
+                "Le son du pad choisi joue comme un clavier sur les 16 pads : un demi-ton de plus \
+                 par pad. Rappuie pour revenir aux 16 sons.",
+            )
+            .on_disabled_hover_text("Choisis d'abord un pad qui a un son")
+            .clicked()
+        {
+            self.set_sixteen_pitches(!pitches);
+        }
+        if self.sixteen_pitches.is_some() {
+            self.octave_ui(ui);
         }
         let mut repeat = self.note_repeat;
         if ui
@@ -131,15 +156,58 @@ impl App {
             }
         });
         ui.add_space(6.0);
-        let hint = match self.sixteen_levels {
+        let hint = match self.spread_pad() {
             Some(src) => format!(
-                "16 LEVELS : pad {} ({}) sur les 16 pads.",
+                "{} : pad {} ({}) sur les 16 pads.",
+                if self.sixteen_pitches.is_some() {
+                    "16 HAUTEURS"
+                } else {
+                    "16 LEVELS"
+                },
                 src + 1,
                 self.pad_name(src)
             ),
             None => "Clic sur un pad : joue le son et le choisit.\nGlisser un son de la bibliothèque sur un pad pour l'y charger.".into(),
         };
         ui.add(egui::Label::new(egui::RichText::new(hint).weak()).wrap());
+    }
+
+    /// Octave des pads en mode 16 HAUTEURS : − et + de part et d'autre de la valeur.
+    fn octave_ui(&mut self, ui: &mut egui::Ui) {
+        let octave = self.pitch_octave;
+        let mut wanted = octave;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 5.0;
+            let key = |ui: &mut egui::Ui, text, on, tip| {
+                ui.add_enabled_ui(on, |ui| ui.add_sized([32.0, 24.0], egui::Button::new(text)))
+                    .inner
+                    .on_hover_text(tip)
+                    .clicked()
+            };
+            if key(
+                ui,
+                "−",
+                octave > *PITCH_OCTAVES.start(),
+                "Une octave plus grave",
+            ) {
+                wanted -= 1;
+            }
+            ui.add_sized(
+                [RIGHT_W - 74.0, 24.0],
+                egui::Label::new(format!("Octave {}", pitch_label(octave))),
+            );
+            if key(
+                ui,
+                "+",
+                octave < *PITCH_OCTAVES.end(),
+                "Une octave plus aiguë",
+            ) {
+                wanted += 1;
+            }
+        });
+        if wanted != octave {
+            self.set_pitch_octave(wanted);
+        }
     }
 
     fn pad_name(&self, pad: usize) -> &str {
@@ -178,7 +246,7 @@ impl App {
                         self.pad_up(old);
                     }
                     self.mouse_repeat = Some(pad);
-                    if self.sixteen_levels.is_none() {
+                    if self.spread_pad().is_none() {
                         self.selected = pad;
                     }
                     self.pad_down(pad);
@@ -186,23 +254,33 @@ impl App {
                 let lit = self.held[pad]
                     || self.mouse_repeat == Some(pad)
                     || self.pad_lit[pad].is_some_and(|t| t.elapsed().as_millis() < LIT_MS)
-                    || (self.sixteen_levels.is_none()
+                    || (self.spread_pad().is_none()
                         && self.flash[pad].is_some_and(|t| t.elapsed().as_millis() < LIT_MS));
                 any_lit |= lit;
-                let selected = match self.sixteen_levels {
-                    Some(_) => false,
-                    None => self.selected == pad,
+                let selected = self.spread_pad().is_none() && self.selected == pad;
+                let pitch = sixteen_pitch(pad, self.pitch_octave);
+                let label = if self.sixteen_levels.is_some() {
+                    format!("vél. {}", sixteen_level_velocity(pad))
+                } else if self.sixteen_pitches.is_none() {
+                    self.pad_name(pad).to_string()
+                } else if pitch == 0 {
+                    "origine".into()
+                } else {
+                    format!("{} dt", pitch_label(pitch))
                 };
-                let label = match self.sixteen_levels {
-                    Some(_) => format!("vél. {}", sixteen_level_velocity(pad)),
-                    None => self.pad_name(pad).to_string(),
-                };
-                let empty = self.sixteen_levels.is_none() && self.pads[pad].full.is_none();
+                let empty = self.spread_pad().is_none() && self.pads[pad].full.is_none();
                 let hover = resp.hovered();
                 draw_pad(
                     ui, self.skin, rect, pad, &label, lit, selected, empty, hover, true,
                 );
-                let tip = match self.sixteen_levels {
+                let tip = match self.spread_pad() {
+                    Some(src) if self.sixteen_pitches.is_some() => format!(
+                        "Pad {} : {} à {} demi-tons (touche {})",
+                        pad + 1,
+                        self.pad_name(src),
+                        pitch_label(pitch),
+                        PAD_LABELS_AZERTY[pad]
+                    ),
                     Some(src) => format!(
                         "Pad {} : {} à la vélocité {}",
                         pad + 1,
