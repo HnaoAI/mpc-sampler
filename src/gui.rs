@@ -335,6 +335,9 @@ pub struct App {
     autotune_open: bool,
     /// Analyse de hauteur de la piste montrée dans l'écran Autotune.
     autotune_cache: autotune_ui::AutotuneCache,
+    /// Écran Harmoniser (touche HARMONISER, à droite des pads), et ses réglages.
+    harmonie_open: bool,
+    harmonie: harmonie_ui::Harmonie,
     /// Crêtes envoyées par le moteur, et leur affichage (vu-mètres de la table de mixage).
     meters: Arc<[AtomicU32; engine::METERS]>,
     meter_state: mixer::Meters,
@@ -439,6 +442,7 @@ fn zone_in_source(start: usize, end: usize, full_len: usize, src_len: usize) -> 
 
 mod autotune_ui;
 mod eq_tab;
+mod harmonie_ui;
 mod inspector;
 mod library;
 mod mixer;
@@ -566,6 +570,8 @@ impl App {
             mixer_open: false,
             autotune_open: false,
             autotune_cache: None,
+            harmonie_open: false,
+            harmonie: Default::default(),
             meters,
             meter_state: Default::default(),
             mixer_wheel_acc: 0.0,
@@ -4774,11 +4780,13 @@ impl eframe::App for App {
         self.update_window(&ctx);
         self.help_window(&ctx);
         // Échap quitte le plein écran, sauf si un champ de texte a la main (il s'en sert).
-        if (self.sample_open || self.mixer_open || self.autotune_open)
+        if (self.sample_open || self.mixer_open || self.autotune_open || self.harmonie_open)
             && !ctx.egui_wants_keyboard_input()
             && ctx.input(|i| i.key_pressed(egui::Key::Escape))
         {
-            if self.autotune_open {
+            if self.harmonie_open {
+                self.harmonie_open = false;
+            } else if self.autotune_open {
                 self.autotune_open = false;
             } else if self.mixer_open {
                 self.mixer_open = false;
@@ -4799,6 +4807,14 @@ impl eframe::App for App {
             egui::CentralPanel::default().show(ui, |ui| {
                 ui.add_space(4.0);
                 self.autotune_screen_ui(ui);
+            });
+        } else if self.harmonie_open {
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.add_space(4.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("harmonie-scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| self.harmonie_screen_ui(ui));
             });
         } else {
             egui::Panel::top("topbar")
@@ -5521,6 +5537,155 @@ mod tests {
         app.sample_open = true;
         app.open_autotune();
         assert!(app.autotune_open && !app.mixer_open && !app.sample_open);
+    }
+
+    /// Accords plaqués à chaque temps (harmoniques comprises), sur 8 temps.
+    fn chord_loop(bpm: f32, transpose: f32, sr: usize) -> Vec<f32> {
+        let chords = [
+            [45, 57, 60, 64],
+            [50, 57, 62, 65],
+            [52, 59, 64, 67],
+            [45, 57, 60, 64],
+        ];
+        let beat = 60.0 / bpm * sr as f32;
+        (0..(beat * 8.0).round() as usize)
+            .map(|i| {
+                let b = ((i as f32 / beat) as usize).min(7);
+                let t = (i as f32 - b as f32 * beat).max(0.0) / sr as f32;
+                let env = (t / 0.004).min(1.0) * (-2.5 * t).exp();
+                chords[b / 2]
+                    .iter()
+                    .map(|&n| {
+                        let f = 440.0 * 2f32.powf((n as f32 - 69.0 + transpose) / 12.0);
+                        let w = std::f32::consts::TAU * f * t;
+                        env * (0.12 * w.sin() + 0.05 * (2.0 * w).sin())
+                    })
+                    .sum()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn harmoniser_brings_the_second_pad_onto_the_first() {
+        let _audio = audio_lock();
+        let mut app = App::new(None, egui::Context::default()).unwrap();
+        for i in 0..NUM_PADS {
+            app.clear_pad(i);
+        }
+        let sr = 44_100;
+        let reference = chord_loop(90.0, 0.0, sr);
+        let second = chord_loop(100.0, 2.3, sr);
+        app.set_source(2, "ref".into(), reference.clone(), sr as u32);
+        app.set_source(5, "second".into(), second.clone(), sr as u32);
+        // Une tranche du même son sur un autre pad garde l'original.
+        app.pads[6] = app.pads[5].clone();
+        // L'accord du pad compte : +1 demi-ton, donc plus rapide et plus haut.
+        app.pads[5].params.tune = 1.0;
+        app.selected = 5;
+        app.mixer_open = true;
+        app.open_harmonie();
+        assert!(app.harmonie_open && !app.mixer_open);
+        assert_eq!(app.harmonie.paire, [Some(2), Some(5)]);
+        app.harmonie.projet = true;
+        let before = app.snapshot();
+        let plan = app.harmonie_plan().unwrap();
+        assert!((plan.demi_tons + 3.3).abs() < 0.1, "{plan:?}");
+        app.harmoniser();
+        assert!(app.status.contains("harmonisé"), "{}", app.status);
+        assert!((app.bpm - 90.0).abs() < 0.1, "{}", app.bpm);
+        // Ce qu'on entend (accord compris) dure comme la référence et a sa tonalité.
+        let p = &app.pads[5];
+        let heard =
+            (p.end - p.start) as f64 / app.sample_rate as f64 / engine::speed_ratio(&p.params);
+        let want = reference.len() as f64 / sr as f64;
+        assert!((heard - want).abs() < 0.003, "{heard} s, attendu {want}");
+        assert!(p.path.is_none());
+        let src = p.source.clone().unwrap();
+        let real =
+            crate::harmonie::analyser(&src.0, src.1).a_la_vitesse(engine::speed_ratio(&p.params));
+        let r = app.harmonie_analysis(0).unwrap().tonalite.unwrap();
+        let gap = crate::harmonie::ecart_demi_tons(&r, &real.tonalite.unwrap());
+        assert!(gap.abs() < 0.1, "{gap}");
+        // Plus rien à faire ensuite ; la référence et l'autre tranche n'ont pas bougé.
+        assert!(app.harmonie_plan().unwrap().rien_a_faire());
+        assert_eq!(app.pads[2].source.as_ref().unwrap().0, reference);
+        assert_eq!(app.pads[6].source.as_ref().unwrap().0, second);
+        app.restore(before);
+        assert_eq!(app.pads[5].source.as_ref().unwrap().0, second);
+        assert!(!app.harmonie_plan().unwrap().rien_a_faire());
+    }
+
+    #[test]
+    fn harmoniser_aligns_the_first_hits() {
+        let _audio = audio_lock();
+        let mut app = App::new(None, egui::Context::default()).unwrap();
+        for i in 0..NUM_PADS {
+            app.clear_pad(i);
+        }
+        let sr = 44_100;
+        // 0,1 s de silence devant la référence, 0,37 s devant le second (et une fin qui traîne).
+        let with_lead = |lead: f32, x: Vec<f32>, tail: f32| {
+            let mut v = vec![0.0; (lead * sr as f32) as usize];
+            v.extend(x);
+            v.resize(v.len() + (tail * sr as f32) as usize, 0.0);
+            v
+        };
+        let reference = with_lead(0.1, chord_loop(90.0, 0.0, sr), 0.0);
+        let second = with_lead(0.37, chord_loop(100.0, 0.0, sr), 0.3);
+        app.set_source(0, "ref".into(), reference, sr as u32);
+        app.set_source(1, "second".into(), second, sr as u32);
+        app.harmonie.paire = [Some(0), Some(1)];
+        app.harmoniser();
+        assert!(app.status.contains("départs alignés"), "{}", app.status);
+        let wait = |app: &App, pad: usize| {
+            let p = &app.pads[pad];
+            let zone = &p.full.as_ref().unwrap().data[p.start..p.end];
+            tempo::first_hit(zone, app.sample_rate).unwrap() as f32 / app.sample_rate as f32
+        };
+        let (a, b) = (wait(&app, 0), wait(&app, 1));
+        assert!((a - b).abs() < 0.012, "{a} s et {b} s");
+        let plan = app.harmonie_plan().unwrap();
+        assert!(!app.harmonie_ready(&plan), "tout est en place");
+        // Seul le tempo du projet reste à régler : le bouton redevient actif et ne touche pas
+        // au son.
+        app.harmonie.projet = true;
+        assert!(app.harmonie_ready(&plan));
+        let source = app.pads[1].source.clone();
+        app.harmoniser();
+        assert!((app.bpm - 90.0).abs() < 0.5, "{}", app.bpm);
+        assert!(same_arc(&source, &app.pads[1].source));
+        assert!(!app.harmonie_ready(&plan));
+    }
+
+    #[test]
+    fn harmoniser_pair_and_manual_corrections() {
+        let _audio = audio_lock();
+        let mut app = App::new(None, egui::Context::default()).unwrap();
+        for i in 0..NUM_PADS {
+            app.clear_pad(i);
+        }
+        app.open_harmonie();
+        assert_eq!(app.harmonie.paire, [None, None]);
+        app.harmoniser(); // sans effet, sans plantage
+        let sr = 44_100;
+        app.set_source(0, "a".into(), chord_loop(90.0, 0.0, sr), sr as u32);
+        app.set_source(1, "b".into(), chord_loop(90.0, 0.0, sr), sr as u32);
+        app.open_harmonie();
+        assert_eq!(app.harmonie.paire, [Some(0), Some(1)]);
+        // Choisir à droite le pad de gauche échange les deux.
+        app.harmonie_choose(1, 0);
+        assert_eq!(app.harmonie.paire, [Some(1), Some(0)]);
+        assert!(app.harmonie_plan().unwrap().rien_a_faire());
+        // Tempo corrigé à la main : c'est lui qui compte.
+        let mut a = app.harmonie_analysis(1).unwrap();
+        a.tempo = Some(80.0);
+        app.harmonie_correct(1, a);
+        let plan = app.harmonie_plan().unwrap();
+        assert!((plan.ratio - 80.0 / 90.0).abs() < 0.002, "{plan:?}");
+        // Un pad vidé quitte la paire à l'ouverture suivante.
+        app.clear_pad(1);
+        app.open_harmonie();
+        assert_eq!(app.harmonie.paire, [Some(0), None]);
     }
 
     #[test]

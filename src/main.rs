@@ -13,7 +13,7 @@ use mpc_sampler::machine::Machine;
 use mpc_sampler::sample::{self, Sample};
 use mpc_sampler::sequencer::{Pattern, NUM_PADS};
 use mpc_sampler::synth;
-use mpc_sampler::{autotune, stretch, tempo};
+use mpc_sampler::{autotune, harmonie, stretch, tempo};
 
 #[derive(Parser)]
 #[command(
@@ -88,6 +88,23 @@ enum Cmd {
         /// Part de la correction, de 0 à 100 %.
         #[arg(long, default_value_t = 100.0)]
         force: f32,
+    },
+    /// Ramène un son sur le tempo et la tonalité d'un autre (la référence) et l'écrit en WAV.
+    Harmoniser {
+        /// Son de référence : il n'est pas modifié.
+        reference: PathBuf,
+        /// Son à harmoniser.
+        input: PathBuf,
+        output: PathBuf,
+        /// Ne pas changer le tempo.
+        #[arg(long)]
+        sans_tempo: bool,
+        /// Ne pas changer la hauteur.
+        #[arg(long)]
+        sans_tonalite: bool,
+        /// Vocodeur de phase (nappes, voix tenues) au lieu de la méthode « son d'origine ».
+        #[arg(long)]
+        fluide: bool,
     },
     /// Sépare un morceau en 4 stems (voix, batterie, basse, autres) avec HT-Demucs.
     /// Le modèle (~200 Mo) est téléchargé au premier usage.
@@ -329,6 +346,50 @@ fn main() -> Result<()> {
                 avant.map_or("?".into(), |v| format!("{v:.0}")),
                 apres.map_or("?".into(), |v| format!("{v:.0}")),
                 t0.elapsed().as_secs_f32()
+            );
+        }
+        Cmd::Harmoniser {
+            reference,
+            input,
+            output,
+            sans_tempo,
+            sans_tonalite,
+            fluide,
+        } => {
+            let analyse = |f: &Path| -> Result<_> {
+                let (mono, sr) = sample::read_audio_mono(f)?;
+                let a = harmonie::analyser(&mono, sr);
+                println!(
+                    "{} : {}, {}",
+                    f.display(),
+                    a.tempo
+                        .map_or("pas de tempo net".into(), |t| format!("{t:.1} BPM")),
+                    a.tonalite.map_or("pas de tonalité".into(), |k| format!(
+                        "{} ({:+.0} cents)",
+                        k.label(),
+                        k.cents
+                    ))
+                );
+                Ok((mono, sr, a))
+            };
+            let (_, _, r) = analyse(&reference)?;
+            let (mono, sr, s) = analyse(&input)?;
+            let plan = harmonie::Plan::new(&r, &s, !sans_tempo, !sans_tonalite);
+            if !plan.possible() {
+                bail!("écart trop grand : il faudrait étirer le son plus que ×2");
+            }
+            let methode = if fluide {
+                stretch::Methode::Fluide
+            } else {
+                stretch::Methode::Origine
+            };
+            let out = plan.appliquer(&mono, sr, methode);
+            sample::write_wav_mono(&output, &out, sr)?;
+            println!(
+                "Écrit {} : durée ×{:.3}, {:+.2} demi-ton(s)",
+                output.display(),
+                plan.ratio,
+                plan.demi_tons
             );
         }
         #[cfg(feature = "stems")]

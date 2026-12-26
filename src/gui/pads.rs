@@ -1,7 +1,7 @@
 //! Les 16 pads de la MPC, en 4 × 4 sous le séquenceur, disposés comme sur la machine : pad 1
 //! en bas à gauche, pad 16 en haut à droite (mêmes rangées que le clavier : WXCV, QSDF, AZER,
 //! 1234). À gauche, la molette de vélocité et les touches TABLE DE MIXAGE et SAMPLE ; à droite,
-//! FULL LEVEL, 16 LEVELS, 16 HAUTEURS, NOTE REPEAT et la touche AUTOTUNE.
+//! FULL LEVEL, 16 LEVELS, 16 HAUTEURS, NOTE REPEAT et les touches AUTOTUNE et HARMONISER.
 //!
 //! Dans la page Sample, une version réduite des pads sert seulement à choisir le pad à éditer.
 
@@ -18,8 +18,8 @@ use super::{
 const GAP: f32 = 10.0;
 /// Marge du cadre autour des 4 × 4 pads.
 const FRAME: f32 = 12.0;
-/// Largeur de la colonne de droite (FULL LEVEL, 16 LEVELS, 16 HAUTEURS, NOTE REPEAT).
-const RIGHT_W: f32 = 170.0;
+/// Largeur de la colonne de droite : deux grandes touches côte à côte (AUTOTUNE, HARMONISER).
+const RIGHT_W: f32 = 2.0 * mixer::KEY_W + 8.0;
 /// Durée pendant laquelle un pad frappé reste allumé.
 const LIT_MS: u128 = 140;
 
@@ -70,6 +70,7 @@ impl App {
             self.mixer_open = true;
             self.sample_open = false;
             self.autotune_open = false;
+            self.harmonie_open = false;
         }
     }
 
@@ -81,6 +82,7 @@ impl App {
             self.sample_open = true;
             self.mixer_open = false;
             self.autotune_open = false;
+            self.harmonie_open = false;
         }
     }
 
@@ -144,7 +146,7 @@ impl App {
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            ui.add_space((w - mixer::KEY_W) / 2.0);
+            ui.spacing_mut().item_spacing.x = 8.0;
             if mixer::autotune_key(ui, self.skin)
                 .on_hover_text(
                     "Autotune : corrige la justesse d'une voix sur toute une piste, vers les \
@@ -153,6 +155,15 @@ impl App {
                 .clicked()
             {
                 self.open_autotune();
+            }
+            if mixer::harmonie_key(ui, self.skin)
+                .on_hover_text(
+                    "Harmoniser : ramène un son sur le tempo et la tonalité d'un autre, pour les \
+                     jouer ensemble",
+                )
+                .clicked()
+            {
+                self.open_harmonie();
             }
         });
         ui.add_space(6.0);

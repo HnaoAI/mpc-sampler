@@ -455,7 +455,7 @@ fn big_key(
     resp
 }
 
-/// Largeur des grandes touches à côté des pads (TABLE DE MIXAGE, SAMPLE, AUTOTUNE).
+/// Largeur des grandes touches à côté des pads (TABLE DE MIXAGE, SAMPLE, AUTOTUNE, HARMONISER).
 pub(super) const KEY_W: f32 = skin::KEY_SIZE.x + 20.0;
 
 /// Touche « AUTOTUNE » : une courbe de voix qui ondule puis se pose en marches (notes justes).
@@ -499,6 +499,29 @@ pub(super) fn autotune_key(ui: &mut egui::Ui, skin: Skin) -> egui::Response {
                     Stroke::new(1.2, accent),
                 );
             }
+        }
+    })
+}
+
+/// Touche « HARMONISER » : deux ondes décalées qui se rejoignent.
+pub(super) fn harmonie_key(ui: &mut egui::Ui, skin: Skin) -> egui::Response {
+    let accent = skin.palette().accent;
+    big_key(ui, skin, "HARMONISER", |painter, face| {
+        let (l, r) = (face.left() + 10.0, face.right() - 10.0);
+        let n = 48;
+        for (side, colour) in [(-1.0f32, Color32::from_gray(190)), (1.0, accent)] {
+            let points: Vec<Pos2> = (0..=n)
+                .map(|i| {
+                    let t = i as f32 / n as f32;
+                    // Écart et déphasage fondent vers la droite.
+                    let gap = (1.0 - t * 1.4).max(0.0);
+                    let y = face.center().y
+                        + side * (3.0 + 10.0 * gap)
+                        + 6.0 * (t * 22.0 + side * 1.6 * gap).sin();
+                    Pos2::new(l + (r - l) * t, y)
+                })
+                .collect();
+            painter.add(egui::Shape::line(points, Stroke::new(1.8, colour)));
         }
     })
 }

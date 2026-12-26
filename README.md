@@ -128,6 +128,9 @@ cargo run --release -- bpm ma-boucle.wav autre-boucle.mp3
 # Autotune d'une voix (tonalité devinée si absente ; --vitesse 0 = effet robot)
 cargo run --release -- autotune voix.wav voix-juste.wav --tonalite la --gamme mineur --vitesse 20
 
+# Ramener un son sur le tempo et la tonalité d'un autre (la référence, qui ne change pas)
+cargo run --release -- harmoniser reference.wav autre-son.wav autre-son-harmonise.wav
+
 # Comparer les machines
 cargo run --release -- render sp1200.wav --pattern examples/boom-bap.txt --machine sp1200
 cargo run --release -- render mpc3000.wav --pattern examples/boom-bap.txt --machine mpc3000
