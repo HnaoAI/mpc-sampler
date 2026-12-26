@@ -147,7 +147,7 @@ pub fn note_proche(midi: f32, tonique: u8, gamme: Gamme) -> f32 {
 }
 
 /// Passe-bas biquad (Butterworth) appliqué en place.
-fn passe_bas(x: &mut [f32], sr: f32, fc: f32) {
+pub(crate) fn passe_bas(x: &mut [f32], sr: f32, fc: f32) {
     let w0 = 2.0 * std::f32::consts::PI * fc / sr;
     let (s, c) = w0.sin_cos();
     let alpha = s / (2.0 * std::f32::consts::FRAC_1_SQRT_2);
@@ -470,6 +470,13 @@ pub fn detecter_tonalite(an: &Analyse) -> Option<(u8, Gamme)> {
             hist[classe] += n;
         }
     }
+    let (ton, gamme, _) = tonalite_du_profil(&hist);
+    Some((ton, gamme))
+}
+
+/// Tonalité (tonique, majeur ou mineur) la plus proche d'un histogramme des 12 notes, et sa
+/// corrélation (1 = profil parfait), avec les profils de Krumhansl-Kessler.
+pub fn tonalite_du_profil(hist: &[f32; 12]) -> (u8, Gamme, f32) {
     const MAJ: [f32; 12] = [
         6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88,
     ];
@@ -498,7 +505,7 @@ pub fn detecter_tonalite(an: &Analyse) -> Option<(u8, Gamme)> {
             }
         }
     }
-    Some((best.0, best.1))
+    best
 }
 
 #[cfg(test)]

@@ -23,6 +23,7 @@ impl App {
     /// Ouvre l'écran Autotune (et ferme les autres écrans pleine fenêtre).
     pub(super) fn open_autotune(&mut self) {
         self.autotune_open = true;
+        self.harmonie_open = false;
         self.mixer_open = false;
         self.sample_open = false;
     }

@@ -7,6 +7,7 @@
 //! - [`machine`] : MPC60, SP-1200, MPC3000 (couleur, polyphonie, horloge).
 //! - `stems` (feature `stems`) : séparation voix / batterie / basse / autres (HT-Demucs).
 //! - [`autotune`] : correction de justesse d'une voix vers une gamme.
+//! - [`harmonie`] : ramener un son sur le tempo et la tonalité d'un autre.
 //! - [`stretch`] : étirement temporel (changer le tempo d'un son sans changer sa hauteur).
 //! - [`synth`] : petite batterie synthétique pour tester sans samples.
 
@@ -15,6 +16,7 @@ pub mod dsp;
 pub mod engine;
 pub mod formats;
 pub mod fx;
+pub mod harmonie;
 pub mod machine;
 pub mod sample;
 pub mod sequencer;

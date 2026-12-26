@@ -48,13 +48,14 @@ Un kit de batterie acoustique est déjà chargé : chaque ligne du séquenceur e
 @ ecran-principal | L'écran principal : barre du haut, bibliothèque, séquenceur, pads.
 - En haut, une seule barre : l'écran LCD, les touches REC / STOP / PLAY / PAUSE, le tempo, le swing et la machine. Tout à droite : la version, « ☰ Fichier » (Nouveau, Ouvrir, Enregistrer, Charger un kit, Exporter l'audio, Grille texte, Skin), « Thème clair / sombre » et « ❓ Aide ».
 - Au milieu : la barre de la séquence et la grille du séquenceur.
-- En bas : les 16 pads en 4 × 4, comme sur la MPC (chapitre 4). À leur gauche, en colonne : la molette de vélocité, la touche TABLE DE MIXAGE et la touche SAMPLE. À leur droite : FULL LEVEL, 16 LEVELS, 16 HAUTEURS et NOTE REPEAT, puis la touche AUTOTUNE.
+- En bas : les 16 pads en 4 × 4, comme sur la MPC (chapitre 4). À leur gauche, en colonne : la molette de vélocité, la touche TABLE DE MIXAGE et la touche SAMPLE. À leur droite : FULL LEVEL, 16 LEVELS, 16 HAUTEURS et NOTE REPEAT, puis les touches AUTOTUNE et HARMONISER.
 - À gauche : la bibliothèque (sons, kits, projets), décrite plus bas.
 
-# Les deux autres écrans
+# Les autres écrans
 - La touche SAMPLE ouvre la page Sample sur toute la fenêtre : la forme d'onde en grand (chapitre 8), avec les onglets Sample, Enregistrer, Stems, Song et MIDI ; à gauche, des petits pads pour choisir le pad à éditer ; à droite, l'inspecteur avec tous les réglages du pad choisi (chapitre 9). « ◀ Séquenceur » ou Échap pour revenir. La barre du haut reste affichée.
 - La touche TABLE DE MIXAGE ouvre la console (chapitre 9). « ◀ Séquenceur » ou Échap pour revenir.
 - La touche AUTOTUNE, à droite des pads sous NOTE REPEAT, ouvre l'écran qui corrige la justesse d'une voix sur toute une piste (chapitre 9). « ◀ Séquenceur » ou Échap pour revenir.
+- La touche HARMONISER, à côté d'AUTOTUNE, ouvre l'écran qui ramène un son sur le tempo et la tonalité d'un autre, pour les jouer ensemble (chapitre 9). « ◀ Séquenceur » ou Échap pour revenir.
 - Les bords des panneaux se glissent pour les élargir.
 
 # La bibliothèque (à gauche)
@@ -287,7 +288,7 @@ Un projet contient jusqu'à 99 séquences : par exemple un couplet, un refrain, 
 - Pour caler une boucle sur le tempo du séquenceur, la découper aux temps et la faire rejouer par la séquence en un seul clic : « Caler et découper » (voir plus haut).",
     },
     Chapter {
-        title: "9. Table de mixage, autotune et inspecteur (son, égaliseur, filtre, effets)",
+        title: "9. Table de mixage, autotune, harmoniser et inspecteur (son, égaliseur, filtre, effets)",
         body: "# La table de mixage (toutes les pistes d'un coup)
 La touche « TABLE DE MIXAGE », à gauche des pads sous la molette de vélocité, ouvre un écran de console de studio (inspiré des grandes tables SSL) : une tranche verticale par piste du séquenceur, et la tranche MASTER à droite.
 @ table-de-mixage | La table de mixage : une tranche par piste et le MASTER.
@@ -315,6 +316,20 @@ La touche « AUTOTUNE », à droite des pads sous NOTE REPEAT, ouvre un écran �
 - Seule cette piste change : les autres tranches du même son gardent l'original, et le projet garde une copie du son corrigé.
 - « ◀ Séquenceur » ou Échap ramène la grille.
 > L'autotune a besoin d'une seule note à la fois. Sur un morceau entier, isole d'abord la voix avec « ✂ Stems » (chapitre 15), puis corrige la piste de la voix.
+
+# L'écran Harmoniser (jouer deux sons ensemble)
+La touche « HARMONISER », à droite des pads à côté d'AUTOTUNE, ouvre un écran à part. Il ramène un son sur le tempo et la tonalité d'un autre : par exemple une boucle de piano à 100 BPM en Ré mineur sur une boucle de guitare à 90 BPM en La mineur.
+@ harmoniser | L'écran Harmoniser : la référence à gauche, le son à transformer à droite, ce qui va changer en dessous.
+- À gauche, la référence : elle ne change pas. À droite, le son à harmoniser. Choisis un pad dans chaque liste ; « Échanger » inverse les deux.
+- L'app cherche le tempo et la tonalité de chacun, entre DÉBUT et FIN. L'accord et la réglette PITCH ADJ. des pads sont pris en compte.
+- Si une valeur est fausse, corrige-la : glisse ou double-clique sur le tempo, ×2 et ÷2 s'il est compté au double ou à la moitié, et choisis la tonique, majeur ou mineur. « aucune » empêche de changer la hauteur.
+- Caler le tempo : étire le second son sans changer sa hauteur. S'il est plus proche en le comptant au double ou à la moitié, l'app le fait toute seule.
+- Accorder la tonalité : monte ou descend le second son, au plus court (6 demi-tons au maximum), sans changer sa durée. Le petit écart d'accord d'un vinyle est corrigé aussi. Entre un son majeur et un son mineur, l'app vise la tonalité relative, qui a les mêmes notes (La mineur et Do majeur).
+- Aligner les départs : déplace DÉBUT du second son pour que les premiers coups tombent ensemble. Une boucle déjà coupée juste n'est pas touchée.
+- Régler aussi le tempo du projet : met le séquenceur au tempo de la référence, pour poser les deux sons dans la grille.
+- Les lignes sous les cases disent ce qui va changer. « ♪ Harmoniser le son 2 » transforme tout le son du second pad ; « ▶ Écouter les deux » les lance ensemble. Cmd+Z revient au son d'avant.
+- Seul ce pad change : les autres tranches du même son gardent l'original, et le projet garde une copie du son transformé.
+> Une batterie n'a pas de tonalité : seul son tempo est calé. La tonalité d'un morceau est une estimation : si les deux sons frottent encore, essaie une autre tonique.
 
 # L'inspecteur (page Sample, à droite, pour le pad sélectionné)
 Il regroupe tous les réglages du pad choisi, en sections qu'un clic sur le titre ouvre ou ferme. De haut en bas : Son, Tempo du son, Enveloppe (ouvertes au départ), puis Égaliseur, Filtre et Effets (repliées au départ : clique sur leur titre pour les ouvrir). Fermée, une section montre ses réglages en résumé (« Son · gain +6.0 dB · +0.0 dB · +0.0 dt »). En haut : le numéro et le nom du pad, la durée du son et celle de la zone jouée.
@@ -465,7 +480,7 @@ Les 4 stems sont rangés dans Musique › MPC Sampler › Stems › « nom du so
 - Cmd+S : enregistrer le projet
 - Cmd+Maj+S : enregistrer sous un autre nom
 - Cmd+F (aide ouverte) : rechercher dans l'aide
-- Échap : quitter la page Sample, la table de mixage ou l'écran Autotune
+- Échap : quitter la page Sample, la table de mixage, l'écran Autotune ou l'écran Harmoniser
 
 # Pads (clavier Mac français)
 - W X C V : pads 1 à 4
@@ -502,6 +517,10 @@ pub const CAPTURES: &[(&str, &[u8])] = &[
     ),
     ("egaliseur", include_bytes!("../assets/aide/egaliseur.png")),
     ("autotune", include_bytes!("../assets/aide/autotune.png")),
+    (
+        "harmoniser",
+        include_bytes!("../assets/aide/harmoniser.png"),
+    ),
     (
         "table-de-mixage",
         include_bytes!("../assets/aide/table-de-mixage.png"),
